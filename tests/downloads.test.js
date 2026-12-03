@@ -183,6 +183,7 @@ describe('protected order download', () => {
       status: 'draft',
       access_token_hash: businessAccess.hash,
     })
+
     const businessSnapshotKey = `orders/${BUSINESS_ORDER_ID}/snapshot`
     db.orders.push(orderRow(BUSINESS_ORDER_ID, BUSINESS_DRAFT_ID, {
       package_code: 'business-pure-code',
@@ -212,6 +213,19 @@ describe('protected order download', () => {
     assert.equal((await call(download, { ...businessCredentials, draftToken: otherToken })).statusCode, 404)
   })
 
+  it('does not impose the Social Audio deadline on either website builder', async () => {
+    db.now = () => new Date('2026-02-01T00:00:00Z')
+    for (const code of ['artist-band-code-and-go', 'artist-band-rundum-sorglos', 'business-pure-code', 'business-rundum-sorglos']) {
+      Object.assign(db.orders[0], {
+        status: 'paid', paid_at: new Date('2026-01-01T00:00:00Z'), package_code: code,
+      })
+      const current = await call(status, creds())
+      assert.equal(current.body.downloadAvailable, true, code)
+      assert.equal(current.body.downloadExpired, undefined, code)
+      assert.equal((await call(download, creds())).statusCode, 200, code)
+    }
+  })
+
   it('status exposes no keys, hashes or tokens and describes the package', async () => {
     await markPaid()
     const { body } = await call(status, creds())
@@ -220,6 +234,18 @@ describe('protected order download', () => {
 
     db.orders[0].package_code = 'artist-band-rundum-sorglos'
     assert.match((await call(status, creds())).body.package.notice, /Hosting und Betreuung/)
+  })
+
+  it('describes Social Audio as a WAV loop while the order is pending', async () => {
+    db.orders[0].package_code = 'social-audio'
+    const { body } = await call(status, creds())
+    assert.equal(body.status, 'pending')
+    assert.equal(body.package.notice, 'Dein Kauf umfasst deinen individuell gestalteten Musik-Loop als WAV-Datei.')
+
+    db.orders[0].package_code = 'artist-band-code-and-go'
+    assert.equal((await call(status, creds())).body.package.notice, 'Dein Paket umfasst die HTML-Website als Download.')
+    db.orders[0].package_code = 'business-pure-code'
+    assert.equal((await call(status, creds())).body.package.notice, 'Dein Paket umfasst die HTML-Website als Download.')
   })
 
   it('reports failed and unknown orders without a download', async () => {

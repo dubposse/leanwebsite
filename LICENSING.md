@@ -46,4 +46,15 @@ Sie widerruft oder beschränkt keine Rechte, die bereits nach der GNU AGPLv3 an 
 
 Die bestehende Datei `LICENSE` bleibt unverändert maßgeblich für die AGPLv3-Lizenzierung der Plattform.
 
+## Social Audio – Musiknutzungsrechte
+Die Lizenzierung des Quellcodes von LeanWebsite Studio und des Social Audio Builders ist von den Nutzungsrechten an erworbenen Musik-Loops zu unterscheiden.
+
+Für erworbene Social-Audio-Musik-Loops gelten die bei der jeweiligen Bestellung akzeptierten Musiknutzungsrechte in der dokumentierten Lizenzversion.
+
+Die selbst produzierten Audio-Samples unter `public/social-audio/drum-supply/` sind eigenständige Audioressourcen und werden nicht allein durch ihre Einbindung in die Software unter die AGPL-Softwarelizenz gestellt.
+
+Soweit an einzelnen Ressourcen bereits anderweitige Rechte wirksam eingeräumt wurden, bleiben diese unberührt.
+
+Die [Musiklizenz Version 1.0](shared/music-licenses/1.0.md) wird im Social-Audio-Bestellvorgang verwendet. Die bisherige Veröffentlichung und Lizenzierung der Audio-Samples bedarf gesonderter Prüfung.
+
 ---

@@ -2,7 +2,7 @@
 
 **Live:** <https://leanwebsite-studio.matthiasbrehm.de>
 
-LeanWebsite Studio ist eine Plattform, auf der Künstler, Bands, Selbstständige und kleine Unternehmen ihre eigene Website direkt im Browser gestalten, live in der Vorschau prüfen, bezahlen und als fertige HTML-Datei herunterladen können. Ein Konto ist dafür nicht nötig. Optional lässt sich im Paket „Rundum sorglos“ zusätzlich die Einrichtung von Hosting und .de-Domain beauftragen.
+LeanWebsite Studio ist eine Plattform, auf der Künstler, Bands, Selbstständige und kleine Unternehmen ihre eigene Website direkt im Browser gestalten, live in der Vorschau prüfen, bezahlen und als fertige HTML-Datei herunterladen können. Creator können außerdem individuelle Musik-Loops im Browser gestalten, probehören und nach bestätigter Zahlung als WAV herunterladen. Ein Konto ist dafür nicht nötig. Optional lässt sich im Paket „Rundum sorglos“ zusätzlich die Einrichtung von Hosting und .de-Domain beauftragen.
 
 Pakete und Preise stehen im Studio unter <https://leanwebsite-studio.matthiasbrehm.de>.
 
@@ -12,6 +12,7 @@ Das Projekt ist bewusst schlank: Vanilla JavaScript im Frontend, Vercel Function
 
 - **Künstler und Bands**, die schnell eine Online-Präsenz mit Bio, Infos und Links brauchen.
 - **Selbstständige und kleine Unternehmen**, die eine übersichtliche Firmenwebsite mit Leistungen und Kontaktdaten wollen.
+- **Creator**, die einen individuellen Musik-Loop für eigene Inhalte gestalten möchten.
 
 ## Funktionen
 
@@ -29,10 +30,18 @@ Das Projekt ist bewusst schlank: Vanilla JavaScript im Frontend, Vercel Function
 - Farbpaletten, Akzentfarben, Hell/Dunkel-Modus und Eckenradius
 - Betreiberangaben für Impressum und Datenschutz
 
+**Builder „Social Audio“** (`/builder/social-audio`)
+
+- Rhythmus, Sound-Kit, Melodie, Lautstärke und Effekte frei gestalten
+- Kostenlos in voller Qualität probehören und als WAV-Vorschau prüfen
+- Ein fertig gemischter Stereo-Loop pro Bestellung: 4 Takte, 8 Sekunden, 120 BPM
+- Einmalzahlung von 9,90 EUR; der WAV-Download ist nach serverseitiger Zahlungsbestätigung 24 Stunden lang beliebig oft verfügbar. Die WAV-Datei muss dauerhaft selbst gesichert werden; die erworbenen Musiknutzungsrechte gelten zeitlich unbegrenzt.
+- Kein R2-Sample-Speicher; die 102 WAV-Samples werden als statische Vite/Vercel-Ressourcen ausgeliefert
+
 **Für beide Builder**
 
 - Live-Vorschau in einem abgeschotteten iFrame, auf kleinen Bildschirmen mit Umschalter zwischen Formular und Vorschau
-- Bezahlung über Stripe Checkout, Download der fertigen `website.html` und einer Vertragsbestätigung (PDF) nach bestätigter Zahlung
+- Bezahlung über Stripe Checkout; Website-Builder laden `website.html`, Social Audio erzeugt den gekauften WAV-Loop nach bestätigter Zahlung im Browser
 - Datenschutzerklärung, elektronischer Widerruf und Bestellabschlussseite
 
 ## Tech-Stack
@@ -70,10 +79,11 @@ Mehr dazu in der [Architekturdokumentation](docs/ARCHITECTURE.md).
 ## Technische Besonderheiten
 
 - **Eine Vorlage für Vorschau und Ergebnis:** Der Code in `shared/` läuft im Browser (Live-Vorschau) und auf dem Server (kaufbare Datei).
-- **Server vertraut dem Browser nicht:** Eingaben und Bilder werden serverseitig validiert, die HTML-Datei wird ausschließlich serverseitig erzeugt, Preise stammen nur aus `shared/packages.js`.
+- **Server vertraut dem Browser nicht:** Eingaben und Bilder werden serverseitig validiert, Website-HTML wird ausschließlich serverseitig erzeugt, Social-Audio-Konfigurationen werden serverseitig geprüft und eingefroren, Preise stammen nur aus `shared/packages.js`.
 - **Entwürfe ohne Benutzerkonto:** Zugriff über ein zufälliges Token, in der Datenbank liegt nur dessen Hash.
 - **Zuverlässiger Checkout:** Unveränderlicher Snapshot je Bestellung, idempotente Stripe-Sessions und idempotente Webhook-Verarbeitung.
 - **Geschützte Downloads:** Keine öffentlichen Speicher-URLs; Auslieferung nur nach Zahlung und mit Integritätsprüfung.
+- **Social Audio:** Die Audio-Engine rendert lokal im Browser; nach Zahlung wird die gespeicherte Konfiguration für 24 Stunden serverseitig freigegeben und als Stereo-WAV gerendert. Der Checkout verlangt die Zustimmung zu Musiklizenz 1.0; ein personalisierter PDF-Nachweis wird nach Zahlungsbestätigung ausgestellt. Migration, Deployment-Infrastruktur und vollständiger Testkauf müssen vor Freigabe gesondert geprüft werden; die automatisierte Datenbereinigung ist noch nicht implementiert.
 - **Offline testbar:** Die Tests laufen ohne Datenbank, Stripe oder R2.
 
 ## Lokale Installation

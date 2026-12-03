@@ -200,6 +200,18 @@ describe('POST /api/orders/confirmation', () => {
     })
   })
 
+  it('does not produce a website confirmation for a paid Social Audio order', async () => {
+    db.orders[0].package_code = 'social-audio'
+    let stripeCalled = false
+    stripe.checkout.sessions.retrieve = async () => { stripeCalled = true }
+
+    const response = await send(credentials())
+
+    assert.equal(response.statusCode, 409)
+    assert.equal(response.body.code, 'wrong_product')
+    assert.equal(stripeCalled, false)
+  })
+
   it('serves a paid Rundum-Sorglos PDF with the stored order and fulfillment information', async () => {
     db.orders[0].amount_cents = 8123
     const response = await send(credentials())

@@ -2,15 +2,16 @@ import { getSql } from './_lib/db.js'
 import { logError } from './_lib/diagnostics.js'
 import { readRawBody } from './_lib/http.js'
 import { sendJson } from './_lib/json.js'
-import { constructWebhookEvent, getWebhookSecret } from './_lib/stripe.js'
-import { HANDLED_EVENT_TYPES, processStripeEvent } from './_lib/stripe-events.js'
+import { constructWebhookEvent, getWebhookSecret, getStripe } from './_lib/stripe.js'
+import { HANDLED_EVENT_TYPES, processStripeEvent, findPaidSocialAudioReplay } from './_lib/stripe-events.js'
+import { issueSocialAudioLicense } from './_lib/social-audio-license-store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
 // Signature verification needs the exact bytes Stripe sent, so Vercel's body parser must stay off.
 export const config = { api: { bodyParser: false } }
 
-export function createStripeWebhookHandler({ getSecret = getWebhookSecret, getDb = getSql } = {}) {
+export function createStripeWebhookHandler({ getSecret = getWebhookSecret, getDb = getSql, getStripeClient = getStripe, issueLicense = issueSocialAudioLicense } = {}) {
   return async function stripeWebhook(req, res) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST')
@@ -53,7 +54,8 @@ export function createStripeWebhookHandler({ getSecret = getWebhookSecret, getDb
     }
 
     try {
-      const result = await processStripeEvent(event, getDb())
+      const sql = getDb()
+      const result = await processStripeEvent(event, sql)
 
       // Only identifiers and fixed reason codes are logged, never payloads or customer data.
       console.info(`stripe event ${event.id} (${event.type}): ${result.outcome}`)
@@ -62,6 +64,17 @@ export function createStripeWebhookHandler({ getSecret = getWebhookSecret, getDb
         console.error(
           `stripe event ${event.id} needs review: ${result.reviewReason}${result.orderId ? ` (order ${result.orderId})` : ''}`,
         )
+      }
+
+      const licenseOrderId = result.outcome === 'paid' && result.socialAudio ? result.orderId
+        : result.socialAudio && ['duplicate', 'not_pending', 'unchanged'].includes(result.outcome)
+          ? await findPaidSocialAudioReplay(event, sql) : null
+      if (licenseOrderId) {
+        try {
+          await issueLicense({ sql, stripe: getStripeClient, orderId: licenseOrderId })
+        } catch {
+          console.error('social audio license: initial_issue_failed')
+        }
       }
 
       return sendJson(res, 200, { received: true })

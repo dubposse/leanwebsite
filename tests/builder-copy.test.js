@@ -15,7 +15,7 @@ const artistBuilder = readFileSync(new URL('../src/artist-band-builder.js', impo
 const businessBuilder = readFileSync(new URL('../src/business-builder.js', import.meta.url), 'utf8')
 
 describe('builder package and hosting copy', () => {
-  it('describes all existing packages without changing their identifiers or prices', () => {
+  it('describes all packages without changing their identifiers or server prices', () => {
     assert.deepEqual(
       Object.fromEntries(Object.entries(packages).map(([code, item]) => [code, item.amountCents])),
       {
@@ -23,6 +23,7 @@ describe('builder package and hosting copy', () => {
         'artist-band-rundum-sorglos': 7900,
         'business-pure-code': 29900,
         'business-rundum-sorglos': 47900,
+        'social-audio': 990,
       },
     )
     assert.deepEqual(PACKAGE_COPY['artist-band-code-and-go'].included, [

@@ -1,4 +1,19 @@
 export const PACKAGE_COPY = Object.freeze({
+  'social-audio': {
+    title: 'individueller Musik-Loop',
+    tagline: 'Dein eigener Sound für deine Inhalte.',
+    description: 'Gestalte einen individuellen Loop und höre ihn vor dem Kauf kostenlos in voller Qualität an.',
+    included: [
+      'Ein fertig gemischter Stereo-Loop als WAV',
+      'Vier Takte, acht Sekunden und 120 BPM',
+      'Eine Einmalzahlung von 9,90 EUR',
+    ],
+    excluded: [
+      'Einzelinstrumentenspuren',
+      'Weitere Audioformate',
+      'Bonus-Loops oder zusätzliche Lizenzpakete',
+    ],
+  },
   'artist-band-code-and-go': {
     title: 'Code & Go',
     tagline: 'Deine Website. Dein Code. Deine Entscheidung.',

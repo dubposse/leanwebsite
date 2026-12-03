@@ -12,7 +12,10 @@ import { getStripe } from './stripe.js'
 // A paid order wins over older failed or pending ones; the status comes only from the webhook-written column.
 const SELECT_DOWNLOAD_ORDER_SQL = `SELECT o.id, o.status, o.package_code, o.amount_cents, o.currency,
     o.created_at, o.paid_at, o.snapshot_key, o.snapshot_sha256, o.snapshot_size, o.snapshot_content_type,
-    o.stripe_checkout_session_id, o.customer_email
+    o.stripe_checkout_session_id, o.customer_email,
+    o.paid_at + interval '24 hours' AS download_expires_at,
+    clock_timestamp() AS server_time,
+    clock_timestamp() >= o.paid_at + interval '24 hours' AS download_expired
   FROM orders o WHERE o.draft_id = $1
   ORDER BY (o.status = 'paid') DESC, o.created_at DESC
   LIMIT 1`
@@ -31,6 +34,7 @@ export const DOWNLOAD_FILE_NAME = 'website.html'
 const MANAGED_NOTICE =
   'Der Download enthält deine HTML-Website. Hosting und Betreuung aus „Rundum sorglos“ sind damit noch nicht eingerichtet; wir melden uns dazu separat.'
 const DOWNLOAD_NOTICE = 'Dein Paket umfasst die HTML-Website als Download.'
+const SOCIAL_AUDIO_NOTICE = 'Dein Kauf umfasst deinen individuell gestalteten Musik-Loop als WAV-Datei.'
 
 export class DownloadError extends HttpError {
   constructor(statusCode, message, code) {
@@ -56,7 +60,8 @@ function describePackage(code) {
   if (!item) return null
 
   const managed = item.code.endsWith('-rundum-sorglos')
-  return { code: item.code, name: item.name, notice: managed ? MANAGED_NOTICE : DOWNLOAD_NOTICE }
+  const notice = item.code === 'social-audio' ? SOCIAL_AUDIO_NOTICE : managed ? MANAGED_NOTICE : DOWNLOAD_NOTICE
+  return { code: item.code, name: item.name, notice }
 }
 
 async function loadOrder(sql, body) {
@@ -67,6 +72,40 @@ async function loadOrder(sql, body) {
   return { order: order ?? null, draft }
 }
 
+function socialAudioWindow(order) {
+  const expiresAt = new Date(order.download_expires_at)
+  const serverTime = new Date(order.server_time)
+  if (!order.paid_at || !order.download_expires_at || !order.server_time
+    || !Number.isFinite(expiresAt.getTime()) || !Number.isFinite(serverTime.getTime())
+    || typeof order.download_expired !== 'boolean') {
+    throw new DownloadError(409, 'Download-Zeitraum ist nicht verfügbar', 'download_window_unavailable')
+  }
+  return {
+    downloadExpiresAt: expiresAt.toISOString(),
+    serverTime: serverTime.toISOString(),
+    downloadExpired: order.download_expired,
+  }
+}
+
+function assertSocialAudioAvailable(order) {
+  if (socialAudioWindow(order).downloadExpired) {
+    throw new DownloadError(410, 'Die Downloadfrist ist abgelaufen.', 'download_expired')
+  }
+}
+
+/** Authorizes the current Social Audio order without exposing its metadata to the browser. */
+export async function loadPaidSocialAudioOrder({ sql = getSql(), body }) {
+  const { order, draft } = await loadOrder(sql, body)
+  if (!order || draft.builder_slug !== 'social-audio' || order.package_code !== 'social-audio') {
+    throw new DownloadError(404, 'Order not found', 'order_not_found')
+  }
+  if (order.status !== 'paid' || !order.snapshot_key) {
+    throw new DownloadError(402, 'Payment is not confirmed', 'not_paid')
+  }
+  assertSocialAudioAvailable(order)
+  return order
+}
+
 /** Order status for the completion page. Reveals neither storage keys nor checksums. */
 export async function getOrderStatus({ sql = getSql(), body }) {
   const { order } = await loadOrder(sql, body)
@@ -74,21 +113,39 @@ export async function getOrderStatus({ sql = getSql(), body }) {
   if (!order) return { status: 'none', downloadAvailable: false }
 
   const paid = order.status === 'paid' && Boolean(order.snapshot_key)
+  const window = order.status === 'paid' && order.package_code === 'social-audio'
+    ? socialAudioWindow(order)
+    : null
 
   return {
     status: order.status,
-    downloadAvailable: paid,
+    downloadAvailable: paid && !window?.downloadExpired,
     package: describePackage(order.package_code),
     ...(paid && order.paid_at && { paidAt: new Date(order.paid_at).toISOString() }),
+    ...(paid && order.package_code === 'social-audio' && { orderId: order.id }),
+    ...(window && window),
   }
 }
 
-/** Returns { body, fileName, size, sha256 } of the verified snapshot or throws. */
-export async function loadPaidSnapshot({ sql = getSql(), storage = { getObject }, body }) {
+/** Returns the verified snapshot and its order ID or throws. */
+export async function loadPaidSnapshot({
+  sql = getSql(),
+  storage = { getObject },
+  body,
+  allowSocialAudio = false,
+  expectedPackage,
+}) {
   const { order } = await loadOrder(sql, body)
 
   if (!order) throw new DownloadError(404, 'Order not found', 'order_not_found')
   if (order.status !== 'paid') throw new DownloadError(402, 'Payment is not confirmed', 'not_paid')
+  if (expectedPackage && order.package_code !== expectedPackage) {
+    throw new DownloadError(404, 'Order not found', 'order_not_found')
+  }
+  if (order.package_code === 'social-audio' && !allowSocialAudio) {
+    throw new DownloadError(409, 'Social Audio must be rendered through its protected WAV download', 'wrong_product')
+  }
+  if (order.package_code === 'social-audio') assertSocialAudioAvailable(order)
 
   // The key is never taken from the client and must be exactly the one derived from this order's id.
   let key
@@ -115,7 +172,15 @@ export async function loadPaidSnapshot({ sql = getSql(), storage = { getObject }
     throw new DownloadError(409, 'Snapshot failed the integrity check', 'snapshot_corrupt')
   }
 
-  return { body: content, fileName: DOWNLOAD_FILE_NAME, size: content.byteLength, sha256 }
+  if (order.package_code === 'social-audio') {
+    const { order: current } = await loadOrder(sql, body)
+    if (!current || current.id !== order.id || current.status !== 'paid' || current.package_code !== 'social-audio') {
+      throw new DownloadError(409, 'Bestellung ist nicht verfügbar', 'order_unavailable')
+    }
+    assertSocialAudioAvailable(current)
+  }
+
+  return { body: content, fileName: DOWNLOAD_FILE_NAME, size: content.byteLength, sha256, orderId: order.id }
 }
 
 /** Loads and renders confirmation data only after draft authorization and payment verification. */
@@ -130,6 +195,9 @@ export async function loadPaidOrderConfirmation({
 
   if (!order) throw new DownloadError(404, 'Order not found', 'order_not_found')
   if (order.status !== 'paid') throw new DownloadError(402, 'Payment is not confirmed', 'not_paid')
+  if (order.package_code === 'social-audio') {
+    throw new DownloadError(409, 'Website contract confirmation is not available for Social Audio', 'wrong_product')
+  }
   const managed = [FULFILLMENT_PACKAGE_CODE, BUSINESS_FULFILLMENT_PACKAGE_CODE].includes(order.package_code)
   if (!getPackage(order.package_code)) {
     throw new DownloadError(404, 'Order not found', 'order_not_found')

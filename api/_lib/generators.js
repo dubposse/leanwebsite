@@ -1,16 +1,17 @@
 import { HttpError } from './http.js'
 import { createArtistBandGenerator } from './artist-band.js'
 import { createBusinessGenerator } from './business.js'
+import { normalizeSocialAudioConfig } from '../../shared/social-audio.js'
 
-// Internal builder interface. Every builder brings its OWN data model, validator and HTML generator:
+// Website builders bring their own data model, validator and HTML generator.
 //
 //   { validate(input) -> normalized data (throws BuilderValidationError), generateHtml(data) -> complete HTML string }
 //
-// Only HTML produced by generateHtml() from validated data may ever become a purchasable snapshot.
+// Social Audio stores validated configuration for paid browser-side WAV rendering instead.
 
 export const MAX_HTML_BYTES = 10 * 1024 * 1024
 export const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024
-export const BUILDER_SLUGS = Object.freeze(['artist-band', 'business'])
+export const BUILDER_SLUGS = Object.freeze(['artist-band', 'business', 'social-audio'])
 
 // The message of this error is shown to the customer, so it must never contain internal details.
 export class BuilderValidationError extends HttpError {
@@ -23,6 +24,19 @@ export class BuilderValidationError extends HttpError {
 export const defaultGenerators = Object.freeze({
   'artist-band': createArtistBandGenerator({ BuilderValidationError, escapeHtml }),
   business: createBusinessGenerator({ BuilderValidationError, maxImageBytes: MAX_IMAGE_BYTES }),
+  'social-audio': {
+    validate(input) {
+      try {
+        return normalizeSocialAudioConfig(input)
+      } catch (error) {
+        throw new BuilderValidationError(error.message)
+      }
+    },
+    generateHtml(data) {
+      const serialized = JSON.stringify(data).replace(/</g, '\\u003c')
+      return `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Social Audio configuration</title></head><body><script type="application/json">${serialized}</script></body></html>`
+    },
+  },
 })
 
 export function getGenerator(generators, slug) {

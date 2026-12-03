@@ -37,6 +37,107 @@ describe('order completion builder context', () => {
     assert.equal(result.context, null)
   })
 
+  it('uses the Social Audio theme and shows the WAV notice while payment is pending', async () => {
+    const previousWindow = globalThis.window
+    const previousDocument = globalThis.document
+    const previousStorage = globalThis.localStorage
+    const previousFetch = globalThis.fetch
+    const previousSetTimeout = globalThis.setTimeout
+    const previousClearTimeout = globalThis.clearTimeout
+    try {
+      const classes = new Set()
+      globalThis.document = { body: { classList: { add: value => classes.add(value) } } }
+      globalThis.window = { location: { search: '?builder=social-audio' } }
+      globalThis.localStorage = { getItem: () => JSON.stringify({
+        draftId: '33333333-3333-4333-8333-333333333333',
+        draftToken: 'a'.repeat(43),
+      }) }
+      globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({
+          status: 'pending',
+          package: { code: 'social-audio', notice: 'Dein Kauf umfasst deinen individuell gestalteten Musik-Loop als WAV-Datei.' },
+        }),
+      })
+
+      globalThis.setTimeout = () => 1
+      globalThis.clearTimeout = () => {}
+      const elements = new Map()
+      const app = {
+        innerHTML: '',
+        querySelector(selector) {
+          if (!elements.has(selector)) elements.set(selector, { hidden: true, dataset: {}, addEventListener() {} })
+          return elements.get(selector)
+        },
+      }
+
+      renderOrderComplete(app)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.ok(classes.has('social-audio-order'))
+      assert.equal(elements.get('#oc-notice').hidden, false)
+      assert.equal(elements.get('#oc-notice').textContent, 'Dein Kauf umfasst deinen individuell gestalteten Musik-Loop als WAV-Datei.')
+      assert.ok(app.innerHTML.includes('href="/builder/social-audio"'))
+    } finally {
+      globalThis.window = previousWindow
+      globalThis.document = previousDocument
+      globalThis.localStorage = previousStorage
+      globalThis.fetch = previousFetch
+      globalThis.setTimeout = previousSetTimeout
+      globalThis.clearTimeout = previousClearTimeout
+    }
+  })
+
+  it('redirects an expired Social Audio order on page load', async () => {
+    const previousWindow = globalThis.window
+    const previousDocument = globalThis.document
+    const previousStorage = globalThis.localStorage
+    const previousFetch = globalThis.fetch
+    try {
+      const redirects = []
+      globalThis.document = { body: { classList: { add() {} } } }
+      globalThis.window = { location: { search: '?builder=social-audio', assign: path => redirects.push(path) } }
+      globalThis.localStorage = { getItem: () => JSON.stringify({
+        draftId: '33333333-3333-4333-8333-333333333333', draftToken: 'a'.repeat(43),
+      }) }
+      globalThis.fetch = async () => ({
+        ok: true, json: async () => ({
+          status: 'paid', downloadAvailable: false, downloadExpired: true, package: { code: 'social-audio' },
+        }),
+      })
+      const elements = new Map()
+      const app = {
+        innerHTML: '',
+        querySelector(selector) {
+          if (!elements.has(selector)) elements.set(selector, { hidden: true, dataset: {}, addEventListener() {} })
+          return elements.get(selector)
+        },
+      }
+      renderOrderComplete(app)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(redirects, ['/'])
+    } finally {
+      globalThis.window = previousWindow
+      globalThis.document = previousDocument
+      globalThis.localStorage = previousStorage
+      globalThis.fetch = previousFetch
+    }
+  })
+
+  it('scopes the paid Social Audio presentation without changing error styling', async () => {
+    const [mainCss, audioCss, builder] = await Promise.all([
+      readFile(new URL('../src/style.css', import.meta.url), 'utf8'),
+      readFile(new URL('../public/social-audio/style.css', import.meta.url), 'utf8'),
+      readFile(new URL('../src/social-audio-builder.js', import.meta.url), 'utf8'),
+    ])
+    assert.match(mainCss, /body\.social-audio-order\s*\{[^}]*min-height:\s*100vh;[^}]*background:\s*#111210;/)
+    assert.match(audioCss, /\.paid-download \.studio>\.bottom-note\{padding-left:32px;padding-right:32px\}/)
+    assert.match(audioCss, /@media\(max-width:560px\)\{\.paid-download \.studio>\.bottom-note\{padding-left:18px;padding-right:18px\}\}/)
+    assert.match(audioCss, /\.paid-download \.paid-confirmation\{color:var\(--white\)\}/)
+    assert.match(audioCss, /\.license-download \[hidden\]\{display:none!important\}/)
+    assert.match(builder, /confirmation\.className = 'message paid-confirmation'/)
+    assert.match(builder, /shell\.querySelector\('#message'\)\.before\(confirmation\)/)
+  })
+
   it('offers the contract PDF and preserves the manual Rundum-Sorglos email step', async () => {
     const source = await readFile(new URL('../src/order-complete.js', import.meta.url), 'utf8')
     assert.match(source, /Deine Zahlung wurde bestätigt\. Vertragsbestätigung und Website stehen bereit\./)

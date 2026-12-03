@@ -250,3 +250,16 @@ Weitere Informationen: [https://www.lda.bayern.de](https://www.lda.bayern.de)
 Diese Datenschutzerklärung kann angepasst werden, wenn sich die technischen Funktionen, die eingesetzten Dienstleister, die Datenverarbeitung oder die rechtlichen Anforderungen ändern.
 
 Es gilt die jeweils auf LeanWebsite Studio veröffentlichte Fassung.
+
+### Ergänzende Datenschutzhinweise für Social Audio
+Social Audio ermöglicht die eigenständige Gestaltung und den Erwerb individueller Musik-Loops. Bei der Speicherung eines Entwurfs werden die gewählten Rhythmus-, Klang- und Effekteinstellungen sowie technische Zufallsparameter verarbeitet.
+
+Die WAV-Datei wird im Browser des Nutzers erzeugt und nicht dauerhaft serverseitig gespeichert. Entwurfskennungen, technische Zugriffsinformationen und Einstellungen können im Browser gespeichert werden.
+
+Bei einer Bestellung werden die für die Bestellabwicklung erforderlichen Informationen sowie die akzeptierte Musiklizenzversion, der serverseitige Zustimmungszeitpunkt und eine SHA-256-Prüfsumme der Lizenzfassung gespeichert. Für den personalisierten Lizenznachweis werden die bei Stripe erhobenen Namensangaben zur jeweiligen Bestellung abgerufen; sie werden hierfür nicht zusätzlich als separate Kundennamensfelder in der Bestelldatenbank gespeichert.
+
+Die Einstellungen gekaufter Musik-Loops und die personalisierten PDF-Lizenznachweise werden in einem nicht öffentlich zugänglichen Speicherbereich bei Cloudflare R2 abgelegt. Zur Integritätsprüfung des Lizenznachweises werden dessen SHA-256-Prüfsumme, Dateigröße und technische Verarbeitungsinformationen gespeichert.
+
+Eine automatisierte Bereinigung ist derzeit noch nicht eingerichtet. Die vorgesehenen Aufbewahrungs- und Löschfristen sowie die Rechtsgrundlagen für personalisierte Lizenznachweise bedürfen noch der abschließenden Prüfung. Gesetzliche Aufbewahrungspflichten und sonstige gesetzlich zulässige Ausnahmen bleiben unberührt.
+
+Zur Erkennung und Behebung technischer Fehler werden begrenzte technische Protokolldaten verarbeitet. Kundennamen, E-Mail-Adressen, Zugriffstokens und Inhalte der Lizenznachweise werden nicht gezielt in technischen Fehlerprotokollen erfasst. Die vorhandenen allgemeinen Informationen zu den eingesetzten Dienstleistern und zur Bestellabwicklung gelten ergänzend.

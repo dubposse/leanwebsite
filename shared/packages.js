@@ -3,6 +3,12 @@
 export const CURRENCY = 'EUR'
 
 export const packages = Object.freeze({
+  'social-audio': {
+    code: 'social-audio',
+    builderSlug: 'social-audio',
+    name: 'Social Audio',
+    amountCents: 990,
+  },
   'artist-band-code-and-go': {
     code: 'artist-band-code-and-go',
     builderSlug: 'artist-band',

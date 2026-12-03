@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111210">
+  <title>Social Audio – Builder | LeanWebsite Studio</title>
+  <meta name="description" content="Gestalte und probehöre individuelle Musik-Loops für deine Inhalte.">
+  <link rel="stylesheet" href="/social-audio/style.css">
+  <script src="/social-audio/app.js" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Social Audio Startseite">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        SOCIAL<span>AUDIO</span>
+      </a>
+      <div class="topbar-right"><span class="status-dot"></span><span>MADE FOR CREATORS</span><span class="topbar-divider"></span><span>BY LEANWEBSITE STUDIO</span></div>
+    </header>
+
+    <main>
+      <div class="intro">
+        <div class="eyebrow">YOUR CONTENT. YOUR SOUND.</div>
+        <div class="intro-grid">
+          <div>
+            <h1>MAKE IT <span>LOOP.</span></h1>
+          </div>
+          <div class="intro-copy">
+            <span class="intro-index">SOUND GOOD. LOOK GOOD.</span>
+            <p>Dein nächster Post verdient <br>einen eigenen Sound.</p>
+            <span>Rhythmus wählen, Melodie gestalten und probehören. Den WAV-Loop nach dem Kauf herunterladen. <br>Keine Musik-Skills nötig.</span>
+          </div>
+        </div>
+      </div>
+
+      <section class="studio" aria-label="Loop erstellen">
+        <div class="studio-top">
+          <h2 class="studio-title"><span class="status-dot" aria-hidden="true"></span>Social Audio Builder</h2>
+        </div>
+        <div class="studio-body">
+          <div class="controls">
+            <div class="rhythm-selector">
+            <div class="control-heading">
+              <div><h3>Finde deinen Rhythmus.</h3></div>
+            </div>
+            <div class="choice-label">RHYTHMUS <span>Der Groove deines Loops</span></div>
+            <button type="button" class="sound-track-button rhythm-picker-button" id="rhythm-picker-toggle" aria-expanded="false" aria-controls="rhythm-picker-panel">
+              <span id="rhythm-symbol" class="sound-track-symbol" aria-hidden="true">◒</span>
+              <span class="sound-track-text"><strong>RHYTHMUS WÄHLEN</strong><small id="rhythm-name">Bounce · Original</small></span>
+              <span aria-hidden="true">↗</span>
+            </button>
+            <fieldset id="rhythm-picker-panel" class="sound-picker-panel rhythm-picker-panel" hidden>
+              <legend>RHYTHMUS WÄHLEN</legend>
+              <label class="picker-group" for="rhythm-group">STYLE <select id="rhythm-group"></select></label>
+              <div class="rhythm-pagination" role="group" aria-label="Rhythmus-Seiten">
+                <button type="button" id="rhythm-prev" aria-label="Vorherige Rhythmus-Seite" aria-controls="rhythm-options">←</button>
+                <span id="rhythm-page" aria-live="polite"></span>
+                <button type="button" id="rhythm-next" aria-label="Nächste Rhythmus-Seite" aria-controls="rhythm-options">→</button>
+              </div>
+              <div id="rhythm-options" class="sound-options"></div>
+            </fieldset>
+            </div>
+
+            <div class="divider"></div>
+            <div class="control-heading mix-heading">
+              <div><h3>Wähle dein Sound-Kit.</h3></div>
+            </div>
+            <fieldset class="card-fieldset">
+              <legend class="choice-label">SOUND-KIT <span>Kick, Snare &amp; Hi-Hat</span></legend>
+              <div class="card-grid kit-grid">
+                <label class="choice-card"><input type="radio" name="kit" value="punchy"><span class="card-content"><span class="card-icon" aria-hidden="true">▣</span><strong>Punchy</strong><small>direkt &amp; kraftvoll</small></span></label>
+                <label class="choice-card"><input type="radio" name="kit" value="soft"><span class="card-content"><span class="card-icon" aria-hidden="true">≈</span><strong>Soft</strong><small>warm &amp; ruhig</small></span></label>
+                <label class="choice-card"><input type="radio" name="kit" value="analog"><span class="card-content"><span class="card-icon" aria-hidden="true">◉</span><strong>Analog</strong><small>klassisch &amp; körnig</small></span></label>
+                <label class="choice-card"><input type="radio" name="kit" value="digital"><span class="card-content"><span class="card-icon" aria-hidden="true">⌁</span><strong>Digital</strong><small>präzise &amp; klar</small></span></label>
+                <label class="choice-card"><input type="radio" name="kit" value="lofi" checked><span class="card-content"><span class="card-icon" aria-hidden="true">∿</span><strong>Lo-Fi</strong><small>rau &amp; charaktervoll</small></span></label>
+                <label class="choice-card"><input type="radio" name="kit" value="clean"><span class="card-content"><span class="card-icon" aria-hidden="true">◇</span><strong>Clean</strong><small>offen &amp; leicht</small></span></label>
+              </div>
+            </fieldset>
+            <div class="divider"></div>
+            <div class="control-heading mix-heading">
+              <div><h3>Beat &amp; Sound Mix</h3></div>
+            </div>
+            <div class="slider-list">
+              <label class="slider-row"><span class="slider-label"><strong>Energy</strong><small>Wie viel Bewegung?</small></span><input type="range" min="0" max="100" value="65" id="energy" aria-label="Energy"><output for="energy">65</output></label>
+              <label class="slider-row"><span class="slider-label"><strong>Bass</strong><small>Wie viel Tiefgang?</small></span><input type="range" min="0" max="100" value="65" id="bass" aria-label="Bass"><output for="bass">65</output></label>
+              <label class="slider-row"><span class="slider-label"><strong>Space</strong><small>Wie viel Raum?</small></span><input type="range" min="0" max="100" value="0" id="space" aria-label="Space"><output for="space">0</output></label>
+            </div>
+          </div>
+
+          <aside class="player-panel" aria-label="Loop Player und Melodie-Deck">
+            <div class="player-top"><span><span class="live-dot"></span> LOOP PREVIEW</span></div>
+            <fieldset class="record-modes">
+              <legend class="choice-label">MELODIE-FOLGE</legend>
+              <div class="record-deck">
+              <div class="record-mode-actions">
+                <button type="button" class="cleanup-button" id="cleanup" aria-pressed="false" title="Hi-Hat ausdünnen"><span class="deck-action-icon" aria-hidden="true">∴</span><span>CLEAN UP</span></button>
+                <input type="radio" name="melody-mode" value="random" id="random-mode" hidden>
+                <button type="button" id="shuffle" aria-pressed="false" aria-label="Random aktivieren; erneut klicken für ein neues Motiv" title="Random aktivieren; erneut klicken für ein neues Motiv"><span class="shuffle-icon deck-action-icon" aria-hidden="true">↻</span><span>RANDOM</span></button>
+              </div>
+              <div class="record-wrap">
+                <div class="record-ring ring-outer"></div><div class="record-ring ring-middle"></div><div class="record-ring ring-inner"></div>
+                <div class="record-center">
+                  <button type="button" class="chord-button" id="chord-button" aria-label="Akkord: aus. Klicken für nächsten Akkord." title="Akkord: aus">
+                    <span class="chord-symbol" aria-hidden="true">🖐</span><span id="chord-name">AUS</span>
+                  </button>
+                </div>
+                <label class="record-mode mode-original" title="Original – der Groove-Klassiker"><input type="radio" name="melody-mode" value="original" aria-label="Original – der Groove-Klassiker" checked><span aria-hidden="true">♫</span></label>
+                <label class="record-mode mode-reverse" title="Reverse – rückwärts"><input type="radio" name="melody-mode" value="reverse" aria-label="Reverse – rückwärts"><span aria-hidden="true">←</span></label>
+                <label class="record-mode mode-alternate" title="Alternate – hoch und tief"><input type="radio" name="melody-mode" value="alternate" aria-label="Alternate – hoch und tief"><span aria-hidden="true">↕</span></label>
+                <label class="record-mode mode-skip" title="Skip – Töne überspringen"><input type="radio" name="melody-mode" value="skip" aria-label="Skip – Töne überspringen"><span aria-hidden="true">↗</span></label>
+                <label class="record-mode mode-single" title="One Note – ein Ton im Loop"><input type="radio" name="melody-mode" value="single" aria-label="One Note – ein Ton im Loop"><span aria-hidden="true">—</span></label>
+                <label class="record-mode mode-up" title="Rise – aufwärts"><input type="radio" name="melody-mode" value="up" aria-label="Rise – aufwärts"><span aria-hidden="true">↑</span></label>
+                <label class="record-mode mode-down" title="Fall – abwärts"><input type="radio" name="melody-mode" value="down" aria-label="Fall – abwärts"><span aria-hidden="true">↓</span></label>
+              </div>
+              <div class="sound-track">
+                <button type="button" class="sound-track-button" id="sound-picker-toggle" aria-expanded="false" aria-controls="sound-picker-panel">
+                  <span class="sound-track-symbol" id="sound-track-symbol" aria-hidden="true">♫</span>
+                  <span class="sound-track-text"><strong>SOUND WÄHLEN</strong><small id="sound-track-name"></small></span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+                <div class="pitch-panel">
+                  <div class="pitch-head"><span>PITCH CONTROL</span><button type="button" id="pitch-reset" aria-label="Aktuelle Pitch-Einstellung zurücksetzen" title="Aktuelle Pitch-Einstellung zurücksetzen"><span class="pitch-text">RESET</span><span class="pitch-icon" aria-hidden="true">↺</span></button></div>
+                  <fieldset class="pitch-target">
+                    <legend>Regler steuert</legend>
+                    <label title="Sound-Kit Transposition"><input type="radio" name="pitch-target" value="kit" aria-label="Sound-Kit Transposition" checked><span><span class="pitch-text">KIT</span><span class="pitch-icon" aria-hidden="true">🥁</span></span></label>
+                    <label title="Melodie Vibrato"><input type="radio" name="pitch-target" value="vibrato" aria-label="Melodie Vibrato"><span><span class="pitch-text">VIBRATO</span><span class="pitch-icon" aria-hidden="true">∿</span></span></label>
+                  </fieldset>
+                  <div class="pitch-deck">
+                    <div class="pitch-range">
+                      <span id="pitch-max" aria-hidden="true">+7</span>
+                      <input type="range" id="pitch" min="-7" max="7" value="0" step="1" aria-label="Sound-Kit Transposition">
+                      <span id="pitch-min" aria-hidden="true">−7</span>
+                    </div>
+                    <div class="pitch-readout"><span id="pitch-mode">KIT PITCH</span><output id="pitch-value" for="pitch">0</output><span id="pitch-unit">HALBTÖNE</span><span class="pitch-saved" id="pitch-saved">VIBRATO 0%</span></div>
+                  </div>
+                </div>
+              </div>
+              </div>
+              <fieldset id="sound-picker-panel" class="sound-picker-panel" hidden>
+                <legend>MELODIE-SOUND WÄHLEN</legend>
+                <label class="picker-group" for="sound-group">KLANGFAMILIE <select id="sound-group"></select></label>
+                <div id="sound-options" class="sound-options"></div>
+              </fieldset>
+              <div class="repeat-controls" role="group" aria-label="Melodie-Wiederholung">
+                <button type="button" id="repeat-rate" aria-label="Wiederholungsabstand: Sechzehntel" title="Wiederholungsabstand: Sechzehntel"><span aria-hidden="true">♬ ¹⁄₁₆</span></button>
+                <button type="button" id="repeat-step" aria-label="Melodie-Step: 1 von 8" title="Melodie-Step: 1 von 8"><span aria-hidden="true">◆ ①</span></button>
+                <button type="button" id="repeat-count" aria-label="Wiederholungen: aus" title="Wiederholungen: aus"><span aria-hidden="true">↻ ⓪</span></button>
+              </div>
+            </fieldset>
+            <div class="player-bottom">
+              <div class="now-playing"><div><span>NOW CREATING</span><strong id="track-name">BOUNCE <em> / LOFI</em></strong></div><div class="playing-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="timeline" aria-hidden="true"><div id="progress"></div></div>
+              <div class="time-row"><span id="current-time">0:00</span><span>0:08</span></div>
+              <div class="player-actions">
+                <button id="play" class="play-button" type="button" aria-label="Loop abspielen"><span class="play-symbol">▶</span></button>
+                <div><strong id="player-title">Ready when you are.</strong><span id="player-subtitle">Drück Play und hör rein.</span></div>
+                <span class="loop-symbol" aria-hidden="true">↻</span>
+              </div>
+            </div>
+            <div class="deck-mix">
+              <div class="deck-mix-title">MELODY MIX</div>
+              <label class="slider-row"><span class="slider-label"><strong>Melody</strong><small>Wie viel Melodie?</small></span><input type="range" min="0" max="100" value="55" id="melody" aria-label="Melody"><output for="melody">55</output></label>
+              <label class="slider-row"><span class="slider-label"><strong>Saturation</strong><small>Mehr Wärme &amp; Präsenz</small></span><input type="range" min="0" max="100" value="0" id="saturation" aria-label="Saturation"><output for="saturation">0</output></label>
+              <label class="slider-row"><span class="slider-label"><strong>Release</strong><small>Melodie kürzer ausklingen</small></span><input type="range" min="5" max="100" value="100" id="release" aria-label="Melodie-Länge in Prozent"><output for="release">100</output></label>
+            </div>
+          </aside>
+        </div>
+        <div class="studio-footer">
+          <div class="format-info"><span><strong>READY TO GO</strong><small>8 SEK. LOOP <b>·</b> 120 BPM <b>·</b> WAV</small></span></div>
+          <button id="prepare-wav-preview" class="wav-preview-button" type="button">WAV VORHÖREN <span aria-hidden="true">▶</span></button>
+          <button id="download" class="download-button" type="button"><span>LOOP KAUFEN <small>EINMALIG 9,90 € · WAV</small></span><span class="download-arrow">↓</span></button>
+        </div>
+        <div id="wav-preview-panel" class="wav-preview-panel" role="group" aria-labelledby="wav-preview-title" hidden>
+          <p id="wav-preview-title" class="wav-preview-title">DEINE DOWNLOAD-VORSCHAU <span>Die fertige WAV-Datei im Loop anhören</span></p>
+          <div class="wav-waveform" id="wav-waveform" role="slider" tabindex="0" aria-label="Wiedergabeposition" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" aria-valuetext="0:00 von 0:08">
+            <canvas id="wav-waveform-canvas" aria-hidden="true"></canvas>
+            <div class="wav-waveform-playhead" id="wav-waveform-playhead" aria-hidden="true"></div>
+          </div>
+          <div class="wav-waveform-time" aria-hidden="true"><span>0:00</span><span>0:04</span><span>0:08</span></div>
+          <p class="wav-waveform-hint">Stereo-Wellenform: Tippe auf eine Stelle zum Vorhören. Auffällige Spitzen sind nicht automatisch Knackser. Achte beim Anhören darauf, ob du Knackser hörst.</p>
+          <div class="wav-player" id="wav-player">
+            <button id="wav-play" class="wav-play" type="button" aria-label="Vorschau abspielen"><span aria-hidden="true">▶</span></button>
+            <output id="wav-time" class="wav-time" aria-live="off"><span id="wav-current">0:00</span> / <span id="wav-total">0:08</span></output>
+            <label class="wav-volume"><span class="wav-volume-label" aria-hidden="true">VOL</span><input type="range" id="wav-volume" min="0" max="100" value="100" aria-label="Lautstärke der Vorschau"></label>
+            <button id="wav-loop" class="wav-loop is-active" type="button" aria-pressed="true" aria-label="Endlosschleife"><span aria-hidden="true">↻</span> LOOP</button>
+          </div>
+        </div>
+        <p class="bottom-note">KOSTENLOS GESTALTEN &amp; PROBEHÖREN · DOWNLOAD NACH ZAHLUNGSBESTÄTIGUNG</p>
+        <p class="download-terms">Nach Zahlungsbestätigung kannst du deine WAV-Datei 24 Stunden lang beliebig oft herunterladen. Sichere sie dauerhaft selbst; deine erworbenen Musiknutzungsrechte gelten zeitlich unbegrenzt.</p>
+        <div class="download-terms">
+          <strong>Dein Sound. Deine Inhalte.</strong>
+          <p>Ein individuell gestalteter Musik-Loop als WAV-Datei inklusive zeitlich unbegrenzter Musiknutzungsrechte für private und gewerbliche Inhalte. Einmalig 9,90 €, keine laufenden Kosten, weltweit nutzbar und ohne Namensnennung.</p>
+          <p>Ein personalisierter Lizenznachweis als PDF ist vorgesehen. WAV-Datei und Lizenznachweis stehen nach Zahlungsbestätigung 24 Stunden zum Download bereit; sichere beide dauerhaft selbst. Die Nutzungsrechte sind zeitlich und räumlich unbegrenzt und nicht ausschließlich.</p>
+          <p>Du hast ein 14-tägiges <a href="/widerruf">Widerrufsrecht</a>, auch wenn du deinen Musik-Loop bereits heruntergeladen hast.</p>
+          <label><input id="music-license-consent" type="checkbox"> Ich habe die <a href="/musiknutzungsrechte" target="_blank" rel="noopener noreferrer">Musiknutzungsrechte</a> (Version 1.0) gelesen und akzeptiere diese.</label>
+        </div>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <div class="bottom-note"><span>CREATE MORE. SCROLL LESS.</span><span>© 2026 LEANWEBSITE STUDIO &nbsp;</span></div>
+      <nav class="social-audio-legal-links" aria-label="Rechtliche Informationen">
+        <a href="https://matthiasbrehm.de/impressum" target="_blank" rel="noopener noreferrer">Impressum</a>
+        <a href="/datenschutz">Datenschutz</a>
+        <a href="/widerruf">Widerruf</a>
+        <a href="/musiknutzungsrechte">Musiknutzungsrechte</a>
+        <a href="https://github.com/dubposse/leanwebsite/blob/main/LICENSING.md" target="_blank" rel="noopener noreferrer">Softwarelizenz</a>
+      </nav>
+    </main>
+  </div>
+</body>
+</html>

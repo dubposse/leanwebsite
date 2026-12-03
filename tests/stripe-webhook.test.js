@@ -116,6 +116,40 @@ describe('POST /api/stripe-webhook', () => {
   })
 
   describe('event handling', () => {
+    it('attempts license issuing after Social Audio payment without undoing payment on failure', async () => {
+      db.orders[0].package_code = 'social-audio'
+      db.orders[0].amount_cents = 990
+      let calls = 0
+      handler = createStripeWebhookHandler({
+        getSecret: () => SECRET, getDb: () => db, getStripeClient: () => ({}),
+        issueLicense: async ({ orderId }) => {
+          calls += 1
+          assert.equal(orderId, ORDER_ID)
+          assert.equal(db.orders[0].status, 'paid')
+          throw new Error('simulated failure')
+        },
+      })
+      const event = buildEvent({ session: { amount_total: 990 } })
+      assert.equal((await send(event)).statusCode, 200)
+      assert.equal(db.orders[0].status, 'paid')
+      const paidAt = db.orders[0].paid_at
+      assert.equal((await send(event)).statusCode, 200)
+      assert.equal(calls, 2)
+      assert.equal(db.orders[0].paid_at, paidAt)
+      assert.equal((await send(buildEvent({ id: 'evt_second', session: { amount_total: 990 } }))).statusCode, 200)
+      assert.equal(calls, 3)
+      assert.equal(db.orders[0].paid_at, paidAt)
+      for (const change of [{ amount_total: 991 }, { currency: 'usd' },
+        { client_reference_id: '22222222-2222-4222-8222-222222222222' },
+        { id: 'cs_foreign' }, { payment_status: 'unpaid' }]) {
+        await send(buildEvent({ session: { amount_total: 990, ...change } }))
+        assert.equal(calls, 3)
+      }
+      db.orders[0].status = 'refunded'
+      await send(event)
+      assert.equal(calls, 3)
+    })
+
     it('marks the order paid and locks the draft for checkout.session.completed', async () => {
       const res = await send(buildEvent())
       assert.equal(res.statusCode, 200)

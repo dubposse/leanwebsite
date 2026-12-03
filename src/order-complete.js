@@ -1,4 +1,5 @@
 import { MANAGED_FILE_DELIVERY_NOTICE } from '../shared/order-instructions.js'
+import { renderPaidSocialAudioDownload } from './social-audio-builder.js'
 
 const POLL_INTERVAL_MS = 4000
 const MAX_POLLS = 45
@@ -24,6 +25,10 @@ const BUILDER_CONTEXTS = Object.freeze({
   business: Object.freeze({
     storageKey: 'leanwebsite-business-draft-reference-v1',
     path: '/builder/business',
+  }),
+  'social-audio': Object.freeze({
+    storageKey: 'leanwebsite-social-audio-draft-v1',
+    path: '/builder/social-audio',
   }),
 })
 
@@ -71,8 +76,10 @@ async function postJson(url, credentials) {
 
 export function renderOrderComplete(app) {
   // The builder parameter selects local context only; the credentials authorize each API request.
-  const { context, returnedCancelled } = resolveOrderCompleteContext(window.location.search)
+  const { builder, context, returnedCancelled } = resolveOrderCompleteContext(window.location.search)
   const builderPath = context?.path ?? '/'
+
+  if (builder === 'social-audio') document.body.classList.add('social-audio-order')
 
   app.innerHTML = `
     <div class="ab-page">
@@ -161,6 +168,17 @@ export function renderOrderComplete(app) {
       confirmationPanel.hidden = false
       emailConfirmationFlow.hidden = !EMAIL_CONFIRMATION_PACKAGE_CODES.has(order.package?.code)
       downloadButton.hidden = !order.downloadAvailable
+    } else if (order.status === 'paid' && order.package?.code === 'social-audio' && order.downloadExpired === true) {
+      window.location.assign('/')
+      return
+    } else if (order.status === 'paid' && order.downloadAvailable && order.package?.code === 'social-audio') {
+      await renderPaidSocialAudioDownload(app, credentials, order)
+      return
+    } else if (order.status === 'paid' && order.package?.code === 'social-audio') {
+      show('Die Downloadfrist oder der Download konnte nicht geprüft werden. Bitte versuche es erneut.', 'error')
+      refreshButton.hidden = false
+      builderLink.hidden = false
+      return
     } else if (order.status === 'paid' && order.downloadAvailable) {
       show(`Zahlung bestätigt${order.package ? ` – Paket „${order.package.name}“` : ''}. Deine Website steht bereit.`, 'success')
       confirmationPanel.hidden = true

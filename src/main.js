@@ -2,9 +2,11 @@ import './style.css'
 import { builders } from './data/builders.js'
 import { renderArtistBandBuilder } from './artist-band-builder.js'
 import { renderBusinessBuilder } from './business-builder.js'
+import { renderSocialAudioBuilder } from './social-audio-builder.js'
 import { renderOrderComplete } from './order-complete.js'
 import { renderPrivacyPolicyPage } from './privacy-policy-page.js'
 import { renderWithdrawalPage } from './withdrawal-page.js'
+import { renderMusicLicensePage } from './music-license-page.js'
 
 const app = document.querySelector('#app')
 const path = window.location.pathname.replace(/\/$/, '')
@@ -13,10 +15,14 @@ if (path === '/datenschutz') {
   renderPrivacyPolicyPage(app)
 } else if (path === '/widerruf') {
   renderWithdrawalPage(app)
+} else if (path === '/musiknutzungsrechte') {
+  renderMusicLicensePage(app)
 } else if (path === '/builder/artist-band') {
   renderArtistBandBuilder(app)
 } else if (path === '/builder/business') {
   renderBusinessBuilder(app)
+} else if (path === '/builder/social-audio') {
+  renderSocialAudioBuilder(app)
 } else if (path === '/order/complete') {
   renderOrderComplete(app)
 } else {
@@ -35,7 +41,7 @@ app.innerHTML = `
         <p class="eyebrow"><span class="eyebrow-dot"></span> Einfach online gehen</p>
         <h1 id="hero-title">Deine Website.<br /><span>Dein nächster Schritt.</span></h1>
         <p class="hero-description">
-          Wähle den Website-Builder, der zu dir passt. Klar aufgebaut, auf das Wesentliche konzentriert.
+          Wähle den Builder, der zu dir passt – für deinen Webauftritt oder deinen eigenen Sound.
         </p>
         <a class="primary-link" href="#builder">
           Passenden Builder finden <span aria-hidden="true">↓</span>
@@ -68,7 +74,7 @@ app.innerHTML = `
           <p class="eyebrow">Finde deinen Einstieg</p>
           <h2 id="builder-title">Was möchtest du gestalten?</h2>
         </div>
-        <p class="section-note">Zwei Wege. Ein klarer Start.</p>
+        <p class="section-note">Drei Wege. Ein klarer Start.</p>
       </div>
       <div class="builder-grid" id="builder-list"></div>
       <p class="selection-status" id="selection-status" aria-live="polite">
@@ -117,6 +123,7 @@ builderList.innerHTML = builders
           <span class="card-category">${builder.category}</span>
           <span class="card-title">${builder.name}</span>
           <span class="card-description">${builder.description}</span>
+          ${builder.price ? `<span class="card-price">${builder.price}</span>` : ''}
         </span>
         <span class="card-bottom">
           <span class="card-audience">${builder.audience}</span>

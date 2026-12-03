@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { draftContentKeyOf, loadAuthorizedDraft, UUID_PATTERN } from './drafts.js'
-import { defaultGenerators, renderWebsite } from './generators.js'
+import { defaultGenerators, renderWebsite, validateBuilderData } from './generators.js'
 import { logError } from './diagnostics.js'
 import { HttpError } from './http.js'
 import { CURRENCY, getPackage } from './packages.js'
 import { CHECKOUT_TAX_NOTICE, PACKAGE_COPY } from '../../shared/builder-copy.js'
 import { getObject, orderSnapshotKey, putObject } from './storage.js'
 import { isWellFormedToken } from './tokens.js'
+import { validateSocialAudioConsent, findSocialAudioConsent, consentMatches, newSocialAudioConsentQuery } from './social-audio-license-consent.js'
 import {
   BUSINESS_FULFILLMENT_PACKAGE_CODE,
   FULFILLMENT_PACKAGE_CODE,
@@ -23,7 +24,7 @@ export class CheckoutError extends HttpError {
   }
 }
 
-const ALLOWED_FIELDS = ['builder', 'package', 'draftId', 'draftToken', 'fulfillmentData']
+const ALLOWED_FIELDS = ['builder', 'package', 'draftId', 'draftToken', 'fulfillmentData', 'licenseConsent', 'licenseVersion']
 const CODE_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/
 
 const SELECT_OPEN_ORDERS_SQL = `SELECT id, status, package_code, amount_cents, currency, stripe_checkout_session_id, snapshot_key, snapshot_sha256
@@ -33,6 +34,11 @@ const INSERT_ORDER_SQL = `INSERT INTO orders (id, draft_id, package_code, amount
   SELECT $1, d.id, $3, $4, $5 FROM drafts d WHERE d.id = $2 AND d.status = 'draft' RETURNING id`
 
 const FAIL_ORDER_SQL = `UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending' RETURNING id`
+const FAIL_SOCIAL_AUDIO_ORDER_SQL = `UPDATE orders SET status = 'failed'
+  WHERE id = $1 AND status = 'pending' AND package_code = 'social-audio'
+    AND stripe_checkout_session_id IS NOT DISTINCT FROM $2
+    AND snapshot_key IS NOT DISTINCT FROM $3 AND snapshot_sha256 IS NOT DISTINCT FROM $4
+  RETURNING id`
 
 const SAVE_SESSION_SQL = `WITH candidate_order AS MATERIALIZED (
     SELECT id, draft_id FROM orders
@@ -69,6 +75,9 @@ export function parseCheckoutRequest(body) {
   }
 
   const { builder, package: packageCode, draftId, draftToken } = body
+  if (builder !== 'social-audio' && (Object.hasOwn(body, 'licenseConsent') || Object.hasOwn(body, 'licenseVersion'))) {
+    throw new CheckoutError(400, 'Invalid request')
+  }
 
   if (typeof builder !== 'string' || builder.length > 64 || !CODE_PATTERN.test(builder)) {
     throw new CheckoutError(400, 'Invalid builder')
@@ -92,6 +101,7 @@ export function parseCheckoutRequest(body) {
     draftId: draftId.toLowerCase(),
     draftToken,
     ...(Object.hasOwn(body, 'fulfillmentData') && { fulfillmentData: body.fulfillmentData }),
+    ...(builder === 'social-audio' && { licenseConsent: body.licenseConsent, licenseVersion: body.licenseVersion }),
   }
 }
 
@@ -191,6 +201,11 @@ async function readDraftContent({ storage, draft, generators, year, pkg }) {
     throw new CheckoutError(409, 'The saved draft content is invalid')
   }
 
+  if (draft.builder_slug === 'social-audio') {
+    const { json } = validateBuilderData(generators, draft.builder_slug, data)
+    return describeContent({ body: json, contentType: 'application/json' })
+  }
+
   const html = renderWebsite(generators, draft.builder_slug, object.body, year, pkg.code)
 
   if (draft.builder_slug === 'artist-band' && generators['artist-band'].validateForCheckout) {
@@ -251,6 +266,17 @@ async function failOrder(sql, orderId) {
   await sql.query(FAIL_ORDER_SQL, [orderId])
 }
 
+async function retireOrder(sql, order, socialAudio) {
+  if (!socialAudio) {
+    await failOrder(sql, order.id)
+    return true
+  }
+  const rows = await sql.query(FAIL_SOCIAL_AUDIO_ORDER_SQL, [
+    order.id, order.stripe_checkout_session_id ?? null, order.snapshot_key ?? null, order.snapshot_sha256 ?? null,
+  ])
+  return rows.length > 0
+}
+
 // Reuses, repairs or retires the draft's open order. Returns { url } for a live checkout,
 // { order } for an order that still needs a Stripe session, or { order: null } when a new order is needed.
 async function settlePendingOrder({ sql, stripe, pkg, content }, pending, { forceRetire = false } = {}) {
@@ -269,7 +295,9 @@ async function settlePendingOrder({ sql, stripe, pkg, content }, pending, { forc
   if (!pending.stripe_checkout_session_id) {
     if (sameOffer) return { order: pending }
 
-    await failOrder(sql, pending.id)
+    if (!await retireOrder(sql, pending, pkg.code === 'social-audio')) {
+      throw new CheckoutError(409, 'Checkout was superseded, please try again')
+    }
     return { order: null }
   }
 
@@ -284,14 +312,22 @@ async function settlePendingOrder({ sql, stripe, pkg, content }, pending, { forc
     if (sameOffer && session.url) return { url: session.url }
 
     try {
-      await stripe.checkout.sessions.expire(pending.stripe_checkout_session_id)
+      const expired = await stripe.checkout.sessions.expire(pending.stripe_checkout_session_id)
+      if (pkg.code === 'social-audio' && expired?.status !== 'expired') {
+        throw new Error('Stripe session expiration was not confirmed')
+      }
     } catch {
       // Most likely the customer just completed the payment; do not touch the order.
       throw new CheckoutError(409, 'A checkout for this draft is currently active, please try again shortly')
     }
   }
 
-  await failOrder(sql, pending.id)
+  if (pkg.code === 'social-audio' && !['open', 'expired'].includes(session.status)) {
+    throw new CheckoutError(409, 'Checkout status is unavailable, please try again')
+  }
+  if (!await retireOrder(sql, pending, pkg.code === 'social-audio')) {
+    throw new CheckoutError(409, 'Checkout was superseded, please try again')
+  }
   return { order: null }
 }
 
@@ -341,6 +377,18 @@ async function ensureSession({ sql, stripe, siteUrl, draft, pkg }, order) {
   if (saved.length === 0) {
     const [current] = await sql.query(SELECT_ORDER_STATE_SQL, [order.id])
 
+    if (pkg.code === 'social-audio' && current?.stripe_checkout_session_id !== session.id) {
+      // Retire before expiring: another request may be binding this idempotent session.
+      if ((current?.status === 'failed' && !current.stripe_checkout_session_id)
+        || (current?.status === 'pending' && !current.stripe_checkout_session_id
+          && await retireOrder(sql, { ...current, id: order.id }, true))) {
+        await callStripe(() => stripe.checkout.sessions.expire(session.id))
+      }
+      throw new CheckoutError(409, 'Checkout was superseded, please try again')
+    }
+    if (pkg.code === 'social-audio' && current?.status !== 'pending') {
+      throw new CheckoutError(409, 'Checkout was superseded, please try again')
+    }
     if (current?.stripe_checkout_session_id !== session.id) {
       // The order was retired meanwhile; do not leave a payable session behind.
       await stripe.checkout.sessions.expire(session.id).catch(() => {})
@@ -365,6 +413,9 @@ export async function createCheckoutSession({
 }) {
   const draft = await loadAuthorizedDraft(sql, request)
   const pkg = resolvePackage(draft, request)
+  const consent = pkg.code === 'social-audio'
+    ? await validateSocialAudioConsent({ accepted: request.licenseConsent, version: request.licenseVersion })
+    : null
   const requiresFulfillment = pkg.code === FULFILLMENT_PACKAGE_CODE
     || pkg.code === BUSINESS_FULFILLMENT_PACKAGE_CODE
   if (!requiresFulfillment && Object.hasOwn(request, 'fulfillmentData')) {
@@ -387,6 +438,7 @@ export async function createCheckoutSession({
     let order = null
 
     if (pending) {
+      const licenseMatches = !consent || consentMatches(await findSocialAudioConsent(sql, pending.id), consent)
       const savedFulfillment = requiresFulfillment
         ? await loadOrderFulfillmentForOrder({ sql, draftId: draft.id, draftToken: request.draftToken, orderId: pending.id })
         : null
@@ -394,7 +446,7 @@ export async function createCheckoutSession({
         ? savedFulfillment?.data && fulfillmentDataMatches(savedFulfillment.data, fulfillmentData)
         : true
       const settled = await settlePendingOrder(context, pending, {
-        forceRetire: Boolean(requiresFulfillment && pending.stripe_checkout_session_id && !fulfillmentMatches),
+        forceRetire: !licenseMatches || Boolean(requiresFulfillment && pending.stripe_checkout_session_id && !fulfillmentMatches),
       })
 
       if (settled.url) {
@@ -418,7 +470,17 @@ export async function createCheckoutSession({
     if (!order) {
       try {
         const id = randomUUID()
-        const [created] = await sql.query(INSERT_ORDER_SQL, [id, draft.id, pkg.code, pkg.amountCents, CURRENCY])
+        let created
+        if (consent) {
+          const [orders, licenses] = await sql.transaction(txn => [
+            txn.query(INSERT_ORDER_SQL, [id, draft.id, pkg.code, pkg.amountCents, CURRENCY]),
+            newSocialAudioConsentQuery(txn, id, consent),
+          ])
+          ;[created] = orders
+          if (created && licenses.length !== 1) throw new Error('Social Audio consent transaction returned no record')
+        } else {
+          ;[created] = await sql.query(INSERT_ORDER_SQL, [id, draft.id, pkg.code, pkg.amountCents, CURRENCY])
+        }
         if (!created) throw new CheckoutError(409, 'This draft can no longer be purchased')
         order = { id }
       } catch (error) {
@@ -444,7 +506,11 @@ export async function createCheckoutSession({
 
       if (snapshotSha256 !== content.sha256) {
         // Another request stored different (older) content for this order first; start over with a fresh order.
-        await failOrder(sql, order.id)
+        if (!await retireOrder(sql, {
+          ...order, snapshot_key: orderSnapshotKey(order.id), snapshot_sha256: snapshotSha256,
+        }, pkg.code === 'social-audio')) {
+          throw new CheckoutError(409, 'Checkout was superseded, please try again')
+        }
         continue
       }
     }

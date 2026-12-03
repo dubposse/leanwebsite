@@ -13,6 +13,7 @@ export const MAX_OBJECT_SIZE_BYTES = 50 * 1024 * 1024
 export const ALLOWED_CONTENT_TYPES = Object.freeze([
   'application/zip',
   'application/json',
+  'application/pdf',
   'application/octet-stream',
   'text/html',
   'text/css',
@@ -30,7 +31,7 @@ export const ALLOWED_CONTENT_TYPES = Object.freeze([
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const FILE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,99}$/i
 const KEY_PATTERN =
-  /^(?:drafts\/[0-9a-f-]{36}\/[a-z0-9][a-z0-9._-]{0,99}|orders\/[0-9a-f-]{36}\/(?:website\.zip|snapshot))$/i
+  /^(?:drafts\/[0-9a-f-]{36}\/[a-z0-9][a-z0-9._-]{0,99}|orders\/[0-9a-f-]{36}\/(?:website\.zip|snapshot)|social-audio\/licenses\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/license\.pdf)$/i
 
 const ENV_NAMES = {
   accountId: 'R2_ACCOUNT_ID',
@@ -112,6 +113,10 @@ export function orderSnapshotKey(orderId) {
   return `orders/${assertUuid(orderId, 'orderId')}/snapshot`
 }
 
+export function socialAudioLicenseKey(orderId) {
+  return `social-audio/licenses/${assertUuid(orderId, 'orderId')}/license.pdf`
+}
+
 // Also guards keys read from the database before they reach R2.
 export function assertValidKey(key) {
   if (typeof key !== 'string' || key.includes('..') || !KEY_PATTERN.test(key)) {
@@ -130,11 +135,16 @@ function normalizeBody(body) {
   throw new Error('Body must be a string, Buffer, Uint8Array or ArrayBuffer')
 }
 
-export async function putObject(key, body, { contentType = 'application/octet-stream', overwrite = true } = {}) {
+export async function putObject(key, body, { contentType = 'application/octet-stream', overwrite = true, signal } = {}) {
   assertValidKey(key)
 
   if (!ALLOWED_CONTENT_TYPES.includes(contentType)) {
     throw new Error(`Content type "${contentType}" is not allowed`)
+  }
+
+  const licenseKey = key.startsWith('social-audio/licenses/')
+  if ((contentType === 'application/pdf') !== licenseKey || (licenseKey && overwrite)) {
+    throw new Error('Social Audio license PDFs require their dedicated key and a conditional write')
   }
 
   const data = normalizeBody(body)
@@ -156,6 +166,7 @@ export async function putObject(key, body, { contentType = 'application/octet-st
         // Conditional write: with overwrite=false an existing object is never replaced.
         ...(overwrite ? {} : { IfNoneMatch: '*' }),
       }),
+      { abortSignal: signal },
     )
   } catch (error) {
     if (!overwrite && error?.$metadata?.httpStatusCode === 412) {
@@ -168,13 +179,13 @@ export async function putObject(key, body, { contentType = 'application/octet-st
   return { key, size: data.byteLength, contentType }
 }
 
-export async function getObject(key) {
+export async function getObject(key, { signal } = {}) {
   assertValidKey(key)
 
   const { client, bucket } = getStorage()
 
   try {
-    const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }))
+    const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal })
 
     if (response.ContentLength > MAX_OBJECT_SIZE_BYTES) {
       response.Body?.destroy?.()

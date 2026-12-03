@@ -126,6 +126,205 @@ describe('POST /api/checkout', () => {
   })
 
   describe('valid requests', () => {
+    it('uses the Social Audio product name once in Stripe Checkout', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      handler = createCheckoutHandler({
+        getDb: () => db,
+        getStripeClient: () => stripe,
+        resolveSiteUrl: () => SITE_URL,
+        storage,
+        generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+
+      const res = await send(validBody({ builder: 'social-audio', package: 'social-audio', licenseConsent: true, licenseVersion: '1.0' }))
+      assert.equal(res.statusCode, 200)
+      const product = stripe.sessions.get('cs_test_1').params.line_items[0].price_data
+      assert.equal(product.product_data.name, 'Social Audio – individueller Musik-Loop')
+      assert.equal(product.unit_amount, 990)
+      const saved = db.licenses.get(db.orders[0].id)
+      assert.equal(saved.license_version, '1.0')
+      assert.match(saved.license_text_sha256, /^[0-9a-f]{64}$/)
+      assert.ok(saved.accepted_at)
+
+      const again = await send(validBody({ builder: 'social-audio', package: 'social-audio', licenseConsent: true, licenseVersion: '1.0' }))
+      assert.equal(again.statusCode, 200)
+      assert.equal(stripe.createCalls, 1)
+      assert.equal(db.licenses.size, 1)
+    })
+
+    it('requires Social Audio consent before creating an order', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      for (const extra of [{}, { licenseConsent: false, licenseVersion: '1.0' },
+        { licenseConsent: true, licenseVersion: '0.9' }]) {
+        const res = await send(validBody({ builder: 'social-audio', package: 'social-audio', ...extra }))
+        assert.equal(res.statusCode, 400)
+      }
+      assert.equal(db.orders.length, 0)
+      assert.equal(stripe.createCalls, 0)
+    })
+
+    it('rolls back the new Social Audio order when consent insertion fails', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      db.failNextConsentWrite = true
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const res = await send(validBody({ builder: 'social-audio', package: 'social-audio',
+        licenseConsent: true, licenseVersion: '1.0' }))
+      assert.equal(res.statusCode, 500)
+      assert.equal(db.orders.length, 0)
+      assert.equal(db.licenses.size, 0)
+      assert.equal(stripe.createCalls, 0)
+      assert.equal(storage.putCalls, 0)
+    })
+
+    it('does not expose a Social Audio order or contact Stripe when the transaction fails at commit', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      db.failTransactionCommit = true
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const res = await send(validBody({ builder: 'social-audio', package: 'social-audio',
+        licenseConsent: true, licenseVersion: '1.0' }))
+      assert.equal(res.statusCode, 500)
+      assert.equal(db.orders.length, 0)
+      assert.equal(db.licenses.size, 0)
+      assert.equal(stripe.createCalls, 0)
+      assert.equal(storage.putCalls, 0)
+    })
+
+    it('does not retire a Social Audio order after another request binds its session', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      const id = '11111111-1111-4111-8111-111111111111'
+      db.orders.push({ id, draft_id: DRAFT_ID, package_code: 'social-audio', status: 'pending',
+        amount_cents: 990, currency: 'EUR', stripe_checkout_session_id: null, snapshot_key: null, snapshot_sha256: null })
+      let release, reached
+      const barrier = new Promise(resolve => { release = resolve })
+      const entered = new Promise(resolve => { reached = resolve })
+      const originalQuery = db.query
+      db.query = async (text, args) => {
+        if (text.includes("SET status = 'failed'") && text.includes("package_code = 'social-audio'")) {
+          reached()
+          await barrier
+        }
+        return originalQuery(text, args)
+      }
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const request = send(validBody({ builder: 'social-audio', package: 'social-audio',
+        licenseConsent: true, licenseVersion: '1.0' }))
+      await entered
+      const session = await stripe.checkout.sessions.create({}, { idempotencyKey: 'concurrent' })
+      Object.assign(db.orders[0], { stripe_checkout_session_id: session.id,
+        snapshot_key: `orders/${id}/snapshot`, snapshot_sha256: sha256(CONTENT_V1) })
+      release()
+      assert.equal((await request).statusCode, 409)
+      assert.equal(db.orders[0].status, 'pending')
+      assert.equal(db.orders[0].stripe_checkout_session_id, session.id)
+      assert.equal(session.status, 'open')
+    })
+
+    it('does not retire a Social Audio order based on a stale snapshot', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      const id = '11111111-1111-4111-8111-111111111111'
+      db.orders.push({ id, draft_id: DRAFT_ID, package_code: 'social-audio', status: 'pending',
+        amount_cents: 990, currency: 'EUR', stripe_checkout_session_id: null, snapshot_key: null, snapshot_sha256: null })
+      const originalQuery = db.query
+      db.query = async (text, args) => {
+        if (text.includes("SET status = 'failed'") && text.includes("package_code = 'social-audio'")) {
+          Object.assign(db.orders[0], { snapshot_key: `orders/${id}/snapshot`, snapshot_sha256: sha256(CONTENT_V1) })
+        }
+        return originalQuery(text, args)
+      }
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const res = await send(validBody({ builder: 'social-audio', package: 'social-audio',
+        licenseConsent: true, licenseVersion: '1.0' }))
+      assert.equal(res.statusCode, 409)
+      assert.equal(db.orders[0].status, 'pending')
+      assert.equal(stripe.createCalls, 0)
+    })
+
+    it('does not expire an idempotent session bound by a competing request during cleanup', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      const originalQuery = db.query
+      db.query = async (text, args) => {
+        if (text.includes('SET stripe_checkout_session_id')) return []
+        if (text.includes("SET status = 'failed'") && text.includes("package_code = 'social-audio'")) {
+          db.orders[0].stripe_checkout_session_id = [...stripe.sessions.keys()][0]
+        }
+        return originalQuery(text, args)
+      }
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const res = await send(validBody({ builder: 'social-audio', package: 'social-audio',
+        licenseConsent: true, licenseVersion: '1.0' }))
+      const session = [...stripe.sessions.values()][0]
+      assert.equal(res.statusCode, 409)
+      assert.equal(db.orders[0].status, 'pending')
+      assert.equal(db.orders[0].stripe_checkout_session_id, session.id)
+      assert.equal(session.status, 'open')
+    })
+
+    it('replaces an old open Social Audio checkout without inventing consent for the old order', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const oldId = '11111111-1111-4111-8111-111111111111'
+      const oldSession = await stripe.checkout.sessions.create({}, { idempotencyKey: 'old' })
+      db.orders.push({
+        id: oldId, draft_id: DRAFT_ID, package_code: 'social-audio', status: 'pending',
+        amount_cents: 990, currency: 'EUR', stripe_checkout_session_id: oldSession.id,
+        snapshot_key: `orders/${oldId}/snapshot`, snapshot_sha256: sha256(CONTENT_V1),
+      })
+      const res = await send(validBody({ builder: 'social-audio', package: 'social-audio', licenseConsent: true, licenseVersion: '1.0' }))
+      assert.equal(res.statusCode, 200)
+      assert.equal(db.orders[0].status, 'failed')
+      assert.equal(stripe.sessions.get(oldSession.id).status, 'expired')
+      assert.equal(db.licenses.has(oldId), false)
+      assert.equal(db.licenses.has(db.orders[1].id), true)
+    })
+
+    it('never returns a Social Audio checkout without a matching recorded consent under parallel requests', async () => {
+      db.builders.push({ id: 'b3', slug: 'social-audio', name: 'Social Audio', active: true })
+      db.drafts[0].builder_id = 'b3'
+      handler = createCheckoutHandler({
+        getDb: () => db, getStripeClient: () => stripe, resolveSiteUrl: () => SITE_URL,
+        storage, generators: { 'social-audio': createTestGenerators()['artist-band'] },
+      })
+      const request = validBody({ builder: 'social-audio', package: 'social-audio', licenseConsent: true, licenseVersion: '1.0' })
+      const responses = await Promise.all([send(request), send(request)])
+      assert.ok(responses.some(res => res.statusCode === 200))
+      for (const res of responses.filter(item => item.statusCode === 200)) {
+        const session = [...stripe.sessions.values()].find(item => item.url === res.body.url)
+        const record = db.licenses.get(session.params.client_reference_id)
+        assert.equal(record?.license_version, '1.0')
+        assert.ok(record?.accepted_at)
+      }
+    })
+
     it('creates a pending order and a Stripe session with server-side price and returns only the url', async () => {
       const res = await send(validBody())
       assert.equal(res.statusCode, 200)

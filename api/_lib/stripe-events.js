@@ -5,9 +5,10 @@ export const HANDLED_EVENT_TYPES = Object.freeze([
   'checkout.session.async_payment_succeeded',
 ])
 
-const SELECT_EVENT_SQL = 'SELECT processed_at FROM stripe_events WHERE id = $1'
+const SELECT_EVENT_SQL = `SELECT e.processed_at, e.order_id, e.type, e.outcome, e.review_reason, o.package_code
+  FROM stripe_events e LEFT JOIN orders o ON o.id = e.order_id WHERE e.id = $1`
 
-const SELECT_ORDER_SQL = `SELECT id, status, amount_cents, currency, snapshot_key
+const SELECT_ORDER_SQL = `SELECT id, status, amount_cents, currency, snapshot_key, package_code
   FROM orders WHERE stripe_checkout_session_id = $1`
 
 // Records an event without touching any order. A replay of the same event id is a no-op.
@@ -55,6 +56,23 @@ async function record(sql, event, { orderId = null, outcome, reviewReason = null
   return { outcome, orderId, reviewReason }
 }
 
+// A replay is eligible only when its own recorded event and the current paid order both match.
+export async function findPaidSocialAudioReplay(event, sql) {
+  const session = event.data?.object
+  if (!HANDLED_EVENT_TYPES.includes(event.type) || session?.payment_status !== 'paid'
+    || typeof session.id !== 'string') return null
+  const [recorded] = await sql.query(SELECT_EVENT_SQL, [event.id])
+  if (!recorded?.processed_at || recorded.type !== event.type
+    || !['paid', 'not_pending', 'unchanged'].includes(recorded.outcome)
+    || (recorded.review_reason && recorded.review_reason !== 'order_changed_concurrently')) return null
+  const [order] = await sql.query(SELECT_ORDER_SQL, [session.id])
+  if (!order || order.id !== recorded.order_id || order.status !== 'paid'
+    || order.package_code !== 'social-audio' || !order.snapshot_key
+    || session.client_reference_id !== order.id || session.amount_total !== order.amount_cents
+    || typeof session.currency !== 'string' || session.currency.toUpperCase() !== order.currency.trim()) return null
+  return order.id
+}
+
 /**
  * Applies a verified Stripe event and returns { outcome, orderId, reviewReason }.
  * Infrastructure errors are thrown so the caller can answer with 5xx and Stripe redelivers.
@@ -70,7 +88,10 @@ export async function processStripeEvent(event, sql = getSql()) {
 
   const [existingEvent] = await sql.query(SELECT_EVENT_SQL, [event.id])
 
-  if (existingEvent?.processed_at) return { outcome: 'duplicate' }
+  if (existingEvent?.processed_at) return {
+    outcome: 'duplicate',
+    ...(existingEvent.package_code === 'social-audio' && { socialAudio: true }),
+  }
 
   // Asynchronous payment methods complete the session as "unpaid"; the later
   // async_payment_succeeded event carries the confirmation.
@@ -103,11 +124,13 @@ export async function processStripeEvent(event, sql = getSql()) {
 
   if (order.status !== 'pending') {
     // A repeated confirmation for an already paid order is normal; any other state with a payment needs a look.
-    return record(sql, event, {
+    const result = await record(sql, event, {
       orderId: order.id,
       outcome: 'not_pending',
       reviewReason: order.status === 'paid' ? null : `order_${order.status}`,
     })
+    return order.status === 'paid' && order.package_code === 'social-audio'
+      ? { ...result, socialAudio: true } : result
   }
 
   const rows = await sql.query(PROCESS_PAID_SQL, [
@@ -121,7 +144,10 @@ export async function processStripeEvent(event, sql = getSql()) {
   ])
 
   // No row: a concurrent delivery of the same event inserted it first.
-  if (rows.length === 0) return { outcome: 'duplicate', orderId: order.id }
+  if (rows.length === 0) return {
+    outcome: 'duplicate', orderId: order.id,
+    ...(order.package_code === 'social-audio' && { socialAudio: true }),
+  }
 
   const [{ outcome }] = rows
 
@@ -129,5 +155,6 @@ export async function processStripeEvent(event, sql = getSql()) {
     outcome,
     orderId: order.id,
     reviewReason: outcome === 'unchanged' ? 'order_changed_concurrently' : null,
+    ...(order.package_code === 'social-audio' && { socialAudio: true }),
   }
 }

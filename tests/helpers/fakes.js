@@ -11,10 +11,14 @@ export function createFakeDb() {
     drafts: [],
     orders: [],
     fulfillments: new Map(),
+    licenses: new Map(),
     events: new Map(),
     failNextWrite: false,
+    failNextConsentWrite: false,
+    failTransactionCommit: false,
     failFulfillmentWrite: false,
     queries: [],
+    now: () => new Date(),
   }
 
   const failIfRequested = () => {
@@ -27,6 +31,23 @@ export function createFakeDb() {
   db.query = async (text, params = []) => {
     db.queries.push(text)
 
+    if (text.includes('SELECT license_version, license_text_sha256, accepted_at')) {
+      const license = db.licenses.get(params[0])
+      return license ? [{ ...license }] : []
+    }
+    if (text.includes('INSERT INTO social_audio_licenses')) {
+      if (db.failNextConsentWrite) {
+        db.failNextConsentWrite = false
+        throw new Error('simulated consent failure')
+      }
+      const [id, version, sha256] = params
+      const order = db.orders.find(o => o.id === id && o.status === 'pending' && !o.stripe_checkout_session_id)
+      if (!order) return []
+      if (db.licenses.has(id)) throw Object.assign(new Error('duplicate license'), { code: '23505' })
+      db.licenses.set(id, { license_version: version, license_text_sha256: sha256, accepted_at: db.now(),
+        status: 'pending', attempt_count: 0, pdf_sha256: null, pdf_size: null })
+      return [{ order_id: id }]
+    }
     if (text.includes('WITH paid AS')) {
       failIfRequested()
       const [id, amount, currency, intent, email, eventId, eventType] = params
@@ -37,7 +58,7 @@ export function createFakeDb() {
 
       if (order) {
         order.status = 'paid'
-        order.paid_at = new Date()
+        order.paid_at = db.now()
         order.stripe_payment_intent_id ??= intent
         order.customer_email ??= email
         const draft = db.drafts.find((d) => d.id === order.draft_id)
@@ -68,9 +89,10 @@ export function createFakeDb() {
       return []
     }
 
-    if (text.includes('FROM stripe_events WHERE id')) {
+    if (text.includes('FROM stripe_events e LEFT JOIN orders')) {
       const event = db.events.get(params[0])
-      return event ? [{ processed_at: event.processed_at }] : []
+      const order = event && db.orders.find(item => item.id === event.order_id)
+      return event ? [{ ...event, package_code: order?.package_code ?? null }] : []
     }
 
     if (text.includes('FROM orders WHERE stripe_checkout_session_id')) {
@@ -176,7 +198,16 @@ export function createFakeDb() {
       const own = db.orders.filter((o) => o.draft_id === params[0])
       const ranked = [...own.filter((o) => o.status === 'paid'), ...own.filter((o) => o.status !== 'paid').reverse()]
 
-      return ranked.slice(0, 1).map((o) => ({ ...o }))
+      return ranked.slice(0, 1).map((o) => {
+        const now = db.now()
+        const expires = o.paid_at ? new Date(new Date(o.paid_at).getTime() + 24 * 60 * 60 * 1000) : null
+        return {
+          ...o,
+          server_time: now,
+          download_expires_at: expires,
+          download_expired: expires ? now >= expires : null,
+        }
+      })
     }
 
     if (text.includes('FROM orders WHERE draft_id')) {
@@ -262,6 +293,11 @@ export function createFakeDb() {
       const order = db.orders.find((o) => o.id === params[0] && o.status === 'pending')
 
       if (!order) return []
+      if (text.includes("package_code = 'social-audio'")
+        && (order.package_code !== 'social-audio'
+          || (order.stripe_checkout_session_id ?? null) !== params[1]
+          || (order.snapshot_key ?? null) !== params[2]
+          || (order.snapshot_sha256 ?? null) !== params[3])) return []
 
       order.status = 'failed'
       return [{ id: order.id }]
@@ -273,6 +309,36 @@ export function createFakeDb() {
     }
 
     throw new Error(`unexpected statement: ${text.slice(0, 60)}`)
+  }
+
+  db.transaction = async callback => {
+    const statements = callback({ query: (text, params) => ({ text, params }) })
+    const staged = createFakeDb()
+    staged.builders = structuredClone(db.builders)
+    staged.drafts = structuredClone(db.drafts)
+    staged.orders = structuredClone(db.orders)
+    staged.licenses = structuredClone(db.licenses)
+    staged.now = db.now
+    staged.failNextWrite = db.failNextWrite
+    staged.failNextConsentWrite = db.failNextConsentWrite
+    db.failNextWrite = false
+    db.failNextConsentWrite = false
+    const results = []
+    for (const statement of statements) results.push(await staged.query(statement.text, statement.params))
+    if (db.failTransactionCommit) {
+      db.failTransactionCommit = false
+      throw new Error('simulated transaction commit failure')
+    }
+    const inserted = results[0]?.[0]
+    if (inserted) {
+      const newOrder = staged.orders.find(order => order.id === inserted.id)
+      if (db.orders.some(order => order.draft_id === newOrder.draft_id && order.status === 'pending')) {
+        throw Object.assign(new Error('duplicate pending order'), { code: '23505' })
+      }
+      db.orders.push(newOrder)
+      db.licenses.set(newOrder.id, staged.licenses.get(newOrder.id))
+    }
+    return results
   }
 
   return db
@@ -312,6 +378,7 @@ export function createFakeStripe() {
         async expire(id) {
           if (stripe.failExpire) throw new Error('cannot expire')
           sessions.get(id).status = 'expired'
+          return sessions.get(id)
           return sessions.get(id)
         },
       },
