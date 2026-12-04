@@ -418,6 +418,22 @@ h2 {
   font-size: 19px;
 }
 
+.builder-card[data-builder-id='social-audio'] .card-icon {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+
+.builder-card[data-builder-id='social-audio'] .card-icon::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: #eff5e5;
+  content: '';
+  transform: rotate(-18deg);
+}
+
 .card-content {
   display: flex;
   flex: 1;
