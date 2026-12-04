@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { draftContentKeyOf, loadAuthorizedDraft, UUID_PATTERN } from './drafts.js'
 import { HttpError } from './http.js'
 import { getPackage } from './packages.js'
@@ -27,6 +27,18 @@ const SELECT_PAID_FULFILLMENT_SQL = `SELECT first_name, last_name, billing_stree
     hostinger_consent_version, hostinger_consented_at, customer_type, company_name,
     domain_holder_type, domain_holder_organization_name
   FROM order_fulfillment WHERE order_id = $1`
+
+const CLAIM_SOCIAL_AUDIO_SNAPSHOT_READ_SQL = `WITH eligible AS MATERIALIZED (
+    SELECT id, draft_id FROM orders
+    WHERE id = $1 AND status = 'paid' AND package_code = 'social-audio'
+      AND paid_at + interval '24 hours' > clock_timestamp()
+    FOR UPDATE
+  )
+  INSERT INTO social_audio_snapshot_read_leases (lease_id, order_id, draft_id, lease_until)
+  SELECT $2, id, draft_id, clock_timestamp() + interval '2 minutes' FROM eligible
+  RETURNING lease_id`
+const RELEASE_SOCIAL_AUDIO_SNAPSHOT_READ_SQL = `DELETE FROM social_audio_snapshot_read_leases
+  WHERE lease_id = $1 RETURNING lease_id`
 
 export const DOWNLOAD_FILE_NAME = 'website.html'
 
@@ -161,7 +173,27 @@ export async function loadPaidSnapshot({
     throw new DownloadError(409, 'Snapshot is not available', 'snapshot_unavailable')
   }
 
-  const object = await storage.getObject(key)
+  let object
+  let snapshotLeaseId = null
+  if (order.package_code === 'social-audio') {
+    snapshotLeaseId = randomUUID()
+    const [lease] = await sql.query(CLAIM_SOCIAL_AUDIO_SNAPSHOT_READ_SQL, [order.id, snapshotLeaseId])
+    if (!lease) throw new DownloadError(410, 'Die Downloadfrist ist abgelaufen.', 'download_expired')
+  }
+
+  try {
+    object = order.package_code === 'social-audio'
+      ? await storage.getObject(key, { signal: AbortSignal.timeout(30000) })
+      : await storage.getObject(key)
+  } finally {
+    if (snapshotLeaseId) {
+      try {
+        await sql.query(RELEASE_SOCIAL_AUDIO_SNAPSHOT_READ_SQL, [snapshotLeaseId])
+      } catch {
+        console.error('social audio snapshot read lease release failed')
+      }
+    }
+  }
 
   if (!object) throw new DownloadError(409, 'Snapshot is not available', 'snapshot_unavailable')
 

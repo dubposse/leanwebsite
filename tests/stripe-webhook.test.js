@@ -162,6 +162,27 @@ describe('POST /api/stripe-webhook', () => {
       assert.equal(db.events.get('evt_1').review_reason, null)
     })
 
+    it('does not fail payment acknowledgment when immediate Draft cleanup fails', async () => {
+      db.orders[0].package_code = 'social-audio'
+      db.orders[0].amount_cents = 990
+      handler = createStripeWebhookHandler({
+        getSecret: () => SECRET,
+        getDb: () => db,
+        getStripeClient: () => ({}),
+        env: { SOCIAL_AUDIO_CLEANUP_ENABLED: 'true' },
+        issueLicense: async () => ({ status: 'ready' }),
+        cleanupPaidDraft: async ({ orderId }) => {
+          assert.equal(orderId, ORDER_ID)
+          assert.equal(db.orders[0].status, 'paid')
+          throw new Error('simulated cleanup failure')
+        },
+      })
+
+      const response = await send(buildEvent({ session: { amount_total: 990 } }))
+      assert.equal(response.statusCode, 200)
+      assert.equal(db.orders[0].status, 'paid')
+    })
+
     it('marks the order paid for checkout.session.async_payment_succeeded', async () => {
       await send(buildEvent({ type: 'checkout.session.async_payment_succeeded' }))
       assert.equal(db.orders[0].status, 'paid')
@@ -253,11 +274,26 @@ describe('POST /api/stripe-webhook', () => {
       assert.equal(db.events.get('evt_2').review_reason, null)
     })
 
-    it('flags a payment for a failed or refunded order and does not revive it', async () => {
+    it('accepts a verified late payment confirmation for a failed order', async () => {
+      db.orders[0] = pendingOrder({ status: 'failed', package_code: 'social-audio', amount_cents: 990 })
+      await send(buildEvent({ session: { amount_total: 990 } }))
+      assert.equal(db.orders[0].status, 'paid')
+      assert.ok(db.orders[0].paid_at)
+      assert.equal(db.events.get('evt_1').outcome, 'paid')
+    })
+
+    it('does not change failed-order webhook behavior for other builders', async () => {
       db.orders[0] = pendingOrder({ status: 'failed' })
       await send(buildEvent())
       assert.equal(db.orders[0].status, 'failed')
       assert.equal(db.events.get('evt_1').review_reason, 'order_failed')
+    })
+
+    it('still flags a payment for a refunded order', async () => {
+      db.orders[0] = pendingOrder({ status: 'refunded' })
+      await send(buildEvent())
+      assert.equal(db.orders[0].status, 'refunded')
+      assert.equal(db.events.get('evt_1').review_reason, 'order_refunded')
     })
 
     it('returns 500 on a database failure, leaves no trace, and succeeds on redelivery', async () => {

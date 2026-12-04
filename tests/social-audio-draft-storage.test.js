@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { createCheckoutSession } from '../api/_lib/checkout.js'
-import { getDraftContentObject, loadDraft, saveDraftContent } from '../api/_lib/drafts.js'
+import { getDraftContentObject, saveDraftContent } from '../api/_lib/drafts.js'
 import { defaultGenerators } from '../api/_lib/generators.js'
 import { generateAccessToken } from '../api/_lib/tokens.js'
 import { createCheckoutHandler } from '../api/checkout.js'
@@ -162,7 +162,7 @@ test('an ambiguous failed R2 write is queued and not deleted until its save wind
   storage.putObject = put
   await save('before deadline')
   assert.ok(storage.objects.has(candidate))
-  advance(2 * 60 * 1000 + 1)
+  advance(24 * 60 * 60 * 1000 + 1)
   await save('after deadline')
   assert.equal(storage.objects.has(candidate), false)
 })
@@ -188,7 +188,7 @@ test('an interrupted database commit is durably recoverable without losing publi
   assert.equal(db.drafts[0].storage_key, third.key)
   assert.equal(db.socialAudioDraftStorage.get(draftId).previous_storage_key, second.key)
 
-  advance(2 * 60 * 1000 + 1)
+  advance(24 * 60 * 60 * 1000 + 1)
   await save('D')
   assert.equal(storage.objects.has(pending), false)
 })
@@ -506,7 +506,7 @@ test('a late save re-queues only its unused key after stale recovery', async () 
   assert.ok(lateCleanup)
   assert.ok(lateCleanup.eligible_after > context.db.now())
 
-  context.advance(2 * 60 * 1000 + 1)
+  context.advance(24 * 60 * 60 * 1000 + 1)
   await context.save('after-late')
   assert.equal(context.storage.objects.has(lateKey), false)
   assert.notEqual(context.db.drafts[0].storage_key, lateKey)

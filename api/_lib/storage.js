@@ -2,6 +2,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3'
@@ -206,6 +207,42 @@ export async function deleteObject(key, { signal } = {}) {
 
   const { client, bucket } = getStorage()
   await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal })
+}
+
+export async function listObjectPage(prefix, {
+  continuationToken,
+  maxKeys = 100,
+  signal,
+  client: clientOverride,
+  bucket: bucketOverride,
+} = {}) {
+  if (prefix !== 'drafts/' && prefix !== 'orders/'
+    && !/^drafts\/[0-9a-f-]{36}\/$/i.test(prefix)) throw new Error('Invalid storage prefix')
+  if (!Number.isInteger(maxKeys) || maxKeys < 1 || maxKeys > 1000) throw new Error('Invalid page size')
+
+  const storage = clientOverride && bucketOverride
+    ? { client: clientOverride, bucket: bucketOverride }
+    : getStorage()
+  const response = await storage.client.send(new ListObjectsV2Command({
+    Bucket: storage.bucket,
+    Prefix: prefix,
+    MaxKeys: maxKeys,
+    ...(continuationToken && { ContinuationToken: continuationToken }),
+  }), { abortSignal: signal })
+
+  if (response.IsTruncated && !response.NextContinuationToken) {
+    throw new Error('R2 listing response omitted its continuation token')
+  }
+
+  return {
+    objects: (response.Contents ?? []).map(item => ({
+      key: item.Key,
+      lastModified: item.LastModified ?? null,
+      size: item.Size ?? null,
+    })),
+    isTruncated: Boolean(response.IsTruncated),
+    continuationToken: response.NextContinuationToken ?? null,
+  }
 }
 
 export async function objectExists(key) {

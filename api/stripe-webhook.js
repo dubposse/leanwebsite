@@ -5,13 +5,23 @@ import { sendJson } from './_lib/json.js'
 import { constructWebhookEvent, getWebhookSecret, getStripe } from './_lib/stripe.js'
 import { HANDLED_EVENT_TYPES, processStripeEvent, findPaidSocialAudioReplay } from './_lib/stripe-events.js'
 import { issueSocialAudioLicense } from './_lib/social-audio-license-store.js'
+import { enqueuePaidSocialAudioDraftCleanup } from './_lib/social-audio-cleanup.js'
+import { getObject } from './_lib/storage.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
 // Signature verification needs the exact bytes Stripe sent, so Vercel's body parser must stay off.
 export const config = { api: { bodyParser: false } }
 
-export function createStripeWebhookHandler({ getSecret = getWebhookSecret, getDb = getSql, getStripeClient = getStripe, issueLicense = issueSocialAudioLicense } = {}) {
+export function createStripeWebhookHandler({
+  getSecret = getWebhookSecret,
+  getDb = getSql,
+  getStripeClient = getStripe,
+  issueLicense = issueSocialAudioLicense,
+  cleanupPaidDraft = enqueuePaidSocialAudioDraftCleanup,
+  storage = { getObject },
+  env = process.env,
+} = {}) {
   return async function stripeWebhook(req, res) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST')
@@ -74,6 +84,13 @@ export function createStripeWebhookHandler({ getSecret = getWebhookSecret, getDb
           await issueLicense({ sql, stripe: getStripeClient, orderId: licenseOrderId })
         } catch {
           console.error('social audio license: initial_issue_failed')
+        }
+        if (env.SOCIAL_AUDIO_CLEANUP_ENABLED === 'true') {
+          try {
+            await cleanupPaidDraft({ sql, storage, orderId: licenseOrderId, stripe: getStripeClient, env })
+          } catch {
+            console.error('social audio draft cleanup: payment_cleanup_failed')
+          }
         }
       }
 

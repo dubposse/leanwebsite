@@ -16,6 +16,7 @@ export function createFakeDb() {
     socialAudioDraftStorage: new Map(),
     socialAudioDraftCleanup: new Map(),
     socialAudioDraftReads: new Map(),
+    socialAudioSnapshotReads: new Map(),
     failNextWrite: false,
     failNextSocialAudioCommit: false,
     failNextSocialAudioRelease: false,
@@ -35,6 +36,44 @@ export function createFakeDb() {
 
   db.query = async (text, params = []) => {
     db.queries.push(text)
+
+    if (text.includes('/* social-audio-order-insert */')) {
+      failIfRequested()
+      const [id, draftId, packageCode, amountCents, currency] = params
+      const draft = db.drafts.find(item => item.id === draftId && item.status === 'draft')
+      const state = db.socialAudioDraftStorage.get(draftId)
+      if (!draft || state?.cleanup_started_at || state?.cleanup_completed_at || state?.cleanup_operation_id) return []
+      if (db.orders.some(order => order.draft_id === draftId && order.status === 'pending')) {
+        throw Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' })
+      }
+      db.orders.push({
+        id, draft_id: draftId, package_code: packageCode, amount_cents: amountCents, currency,
+        status: 'pending', stripe_checkout_session_id: null, snapshot_key: null,
+        snapshot_sha256: null, snapshot_size: null, snapshot_content_type: null,
+        stripe_payment_intent_id: null, customer_email: null, paid_at: null,
+      })
+      return [{ id }]
+    }
+
+    if (text.includes('INSERT INTO social_audio_snapshot_read_leases')) {
+      const order = db.orders.find(item => item.id === params[0] && item.status === 'paid'
+        && item.package_code === 'social-audio' && item.paid_at
+        && db.now() < new Date(item.paid_at).getTime() + 24 * 60 * 60 * 1000)
+      if (!order) return []
+      db.socialAudioSnapshotReads.set(params[1], { order_id: order.id, lease_until: new Date(db.now().getTime() + 120000) })
+      return [{ lease_id: params[1] }]
+    }
+
+    if (text.includes('DELETE FROM social_audio_snapshot_read_leases') && text.includes('WHERE lease_id = $1')) {
+      db.socialAudioSnapshotReads.delete(params[0])
+      return [{ lease_id: params[0] }]
+    }
+
+    if (text.includes('DELETE FROM social_audio_snapshot_read_leases')) {
+      const expired = [...db.socialAudioSnapshotReads.entries()].filter(([, lease]) => lease.lease_until <= db.now())
+      expired.forEach(([id]) => db.socialAudioSnapshotReads.delete(id))
+      return expired.map(([lease_id]) => ({ lease_id }))
+    }
 
     if (text.includes('/* social-audio-draft-state-init */')) {
       const draft = db.drafts.find(item => item.id === params[0] && item.status === 'draft')
@@ -69,7 +108,7 @@ export function createFakeDb() {
       if (state?.pending_storage_key && state.pending_until <= db.now()) {
         db.socialAudioDraftCleanup.set(`${params[0]}:${state.pending_storage_key}`, {
           draft_id: params[0], storage_key: state.pending_storage_key,
-          created_at: db.now(), eligible_after: new Date(db.now().getTime() + 2 * 60 * 1000),
+          created_at: db.now(), eligible_after: new Date(db.now().getTime() + 24 * 60 * 60 * 1000),
         })
         Object.assign(state, {
           pending_storage_key: null, pending_expected_storage_key: null,
@@ -133,7 +172,7 @@ export function createFakeDb() {
       }
       const cleanupKey = `${params[0]}:${params[1]}`
       const queued = db.socialAudioDraftCleanup.get(cleanupKey)
-      const eligibleAfter = new Date(db.now().getTime() + 2 * 60 * 1000)
+      const eligibleAfter = new Date(db.now().getTime() + 24 * 60 * 60 * 1000)
       db.socialAudioDraftCleanup.set(cleanupKey, {
         ...(queued ?? {}),
         draft_id: params[0], storage_key: params[1], created_at: db.now(),
@@ -218,7 +257,8 @@ export function createFakeDb() {
       const [id, amount, currency, intent, email, eventId, eventType] = params
       const order = db.orders.find(
         (o) =>
-          o.id === id && o.status === 'pending' && o.amount_cents === amount && o.currency === currency && o.snapshot_key,
+          o.id === id && (o.status === 'pending' || (o.status === 'failed' && o.package_code === 'social-audio'))
+            && o.amount_cents === amount && o.currency === currency && o.snapshot_key,
       )
 
       if (order) {
@@ -483,6 +523,9 @@ export function createFakeDb() {
     staged.drafts = structuredClone(db.drafts)
     staged.orders = structuredClone(db.orders)
     staged.licenses = structuredClone(db.licenses)
+    staged.socialAudioDraftStorage = structuredClone(db.socialAudioDraftStorage)
+    staged.socialAudioDraftCleanup = structuredClone(db.socialAudioDraftCleanup)
+    staged.socialAudioDraftReads = structuredClone(db.socialAudioDraftReads)
     staged.now = db.now
     staged.failNextWrite = db.failNextWrite
     staged.failNextConsentWrite = db.failNextConsentWrite
@@ -589,6 +632,7 @@ export function createFakeStorage() {
     putCalls: 0,
     deleteCalls: 0,
     deleteSignals: [],
+    listCalls: [],
     failPut: false,
     failGet: false,
     failDelete: false,
@@ -615,6 +659,23 @@ export function createFakeStorage() {
       if (signal?.aborted) throw signal.reason ?? new Error('simulated aborted delete')
       objects.delete(key)
     },
+    async listObjectPage(prefix, { continuationToken, maxKeys = 100, signal } = {}) {
+      storage.listCalls.push({ prefix, continuationToken, maxKeys, signal })
+      if (signal?.aborted) throw signal.reason ?? new Error('simulated list abort')
+      const keys = [...objects.keys()].filter(key => key.startsWith(prefix)).sort()
+      const offset = continuationToken ? Number(continuationToken) : 0
+      const contents = keys.slice(offset, offset + maxKeys).map(key => ({ key, lastModified: dbNow(), size: objects.get(key).body.byteLength }))
+      const next = offset + contents.length
+      return {
+        objects: contents,
+        isTruncated: next < keys.length,
+        continuationToken: next < keys.length ? String(next) : null,
+      }
+    },
+  }
+
+  function dbNow() {
+    return new Date()
   }
 
   return storage

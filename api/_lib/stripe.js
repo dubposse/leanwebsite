@@ -17,6 +17,13 @@ export function getStripe() {
   return client
 }
 
+export function getConfiguredStripeLivemode(env = process.env) {
+  const key = env.STRIPE_SECRET_KEY?.trim()
+  if (/^(?:sk|rk)_live_/.test(key ?? '')) return true
+  if (/^(?:sk|rk)_test_/.test(key ?? '')) return false
+  return null
+}
+
 export function getWebhookSecret(env = process.env) {
   const secret = env.STRIPE_WEBHOOK_SECRET?.trim()
 

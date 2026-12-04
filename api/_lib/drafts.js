@@ -56,7 +56,7 @@ const RECOVER_STALE_SOCIAL_AUDIO_SAVE_SQL = `/* social-audio-draft-recover-stale
   )
   -- Grace period mitigates late PUTs; it cannot prove that R2 stopped server-side work.
   INSERT INTO social_audio_draft_cleanup (draft_id, storage_key, eligible_after)
-  SELECT draft_id, pending_storage_key, clock_timestamp() + interval '2 minutes' FROM cleared
+    SELECT draft_id, pending_storage_key, clock_timestamp() + interval '24 hours' FROM cleared
   ON CONFLICT (draft_id, storage_key) DO UPDATE
     SET eligible_after = GREATEST(social_audio_draft_cleanup.eligible_after, EXCLUDED.eligible_after)
   RETURNING storage_key`
@@ -76,6 +76,7 @@ const RESERVE_SOCIAL_AUDIO_SAVE_SQL = `/* social-audio-draft-save-reserve */
       pending_operation_id = $3, pending_until = clock_timestamp() + interval '2 minutes'
   FROM draft_guard d JOIN state_guard g ON g.draft_id = d.id
   WHERE s.draft_id = d.id AND g.pending_operation_id IS NULL
+    AND s.cleanup_started_at IS NULL AND s.cleanup_completed_at IS NULL
     AND d.storage_key IS NOT DISTINCT FROM $4
   RETURNING s.draft_id`
 
@@ -90,6 +91,7 @@ const COMMIT_SOCIAL_AUDIO_SAVE_SQL = `/* social-audio-draft-save-commit */
     FROM social_audio_draft_storage s JOIN draft_guard d ON d.id = s.draft_id
     WHERE s.pending_storage_key = $2 AND s.pending_operation_id = $3
       AND s.pending_until > clock_timestamp()
+      AND s.cleanup_started_at IS NULL AND s.cleanup_completed_at IS NULL
       AND s.pending_expected_storage_key IS NOT DISTINCT FROM d.old_current
     FOR UPDATE OF s
   ), moved AS (
@@ -132,7 +134,7 @@ const ABANDON_SOCIAL_AUDIO_SAVE_SQL = `/* social-audio-draft-save-abandon */
     RETURNING social_audio_draft_storage.draft_id
   ), candidate AS MATERIALIZED (
     SELECT d.id AS draft_id, $2::text AS storage_key,
-      clock_timestamp() + interval '2 minutes' AS eligible_after
+        clock_timestamp() + interval '24 hours' AS eligible_after
     FROM draft_guard d JOIN state_guard s ON s.draft_id = d.id
     WHERE d.storage_key IS DISTINCT FROM $2
       AND NOT EXISTS (
@@ -187,17 +189,21 @@ const CLAIM_SOCIAL_AUDIO_READ_SQL = `/* social-audio-draft-read-claim */
     WHERE d.id = $1 AND b.slug = 'social-audio'
     FOR UPDATE OF d
   ), state_guard AS MATERIALIZED (
-    SELECT s.draft_id, s.pending_operation_id FROM social_audio_draft_storage s
+    SELECT s.draft_id, s.pending_operation_id, s.cleanup_started_at, s.cleanup_completed_at
+    FROM social_audio_draft_storage s
     JOIN draft_guard d ON d.id = s.draft_id
     FOR UPDATE OF s
   ), claimed AS (
     INSERT INTO social_audio_draft_read_leases (lease_id, draft_id, storage_key, lease_until)
     SELECT $2, d.id, d.storage_key, clock_timestamp() + interval '2 minutes'
     FROM draft_guard d JOIN state_guard s ON s.draft_id = d.id
-    WHERE s.pending_operation_id IS NULL AND d.storage_key IS NOT NULL
+    WHERE s.pending_operation_id IS NULL AND s.cleanup_started_at IS NULL
+      AND s.cleanup_completed_at IS NULL AND d.storage_key IS NOT NULL
     RETURNING storage_key
   )
   SELECT CASE
+      WHEN s.cleanup_completed_at IS NOT NULL THEN 'cleaned'
+      WHEN s.cleanup_started_at IS NOT NULL THEN 'cleaning'
       WHEN s.pending_operation_id IS NOT NULL THEN 'saving'
       WHEN d.storage_key IS NULL THEN 'empty'
       WHEN c.storage_key IS NOT NULL THEN 'leased'
@@ -309,6 +315,20 @@ async function saveSocialAudioDraftContent({ sql, put, remove, draft, body, cont
   return { key }
 }
 
+const SELECT_STALE_SOCIAL_AUDIO_DRAFTS_SQL = `/* social-audio-draft-stale-list */
+  SELECT s.draft_id FROM social_audio_draft_storage s
+  JOIN drafts d ON d.id = s.draft_id JOIN builders b ON b.id = d.builder_id
+  WHERE b.slug = 'social-audio' AND s.pending_until <= clock_timestamp()
+  ORDER BY s.pending_until LIMIT $1`
+
+export async function recoverStaleSocialAudioDraftSaves({ sql, limit = 100 }) {
+  const rows = await sql.query(SELECT_STALE_SOCIAL_AUDIO_DRAFTS_SQL, [limit])
+  for (const { draft_id: draftId } of rows) {
+    await sql.query(RECOVER_STALE_SOCIAL_AUDIO_SAVE_SQL, [draftId])
+  }
+  return rows.length
+}
+
 /** Reads the current Social Audio object under a short lease so rotation cannot delete it mid-read. */
 export async function getDraftContentObject({ sql, get = getObject, remove = deleteObject, draft }) {
   const key = draftContentKeyOf(draft)
@@ -322,6 +342,8 @@ export async function getDraftContentObject({ sql, get = getObject, remove = del
   const [lease] = await sql.query(CLAIM_SOCIAL_AUDIO_READ_SQL, [draft.id, leaseId])
   if (!lease) throw new HttpError(500, 'Social Audio draft state is unavailable')
   if (lease.read_state === 'saving') throw new HttpError(409, 'A draft save is in progress')
+  if (lease.read_state === 'cleaning') throw new HttpError(409, 'This draft is being cleaned up')
+  if (lease.read_state === 'cleaned') throw new HttpError(410, 'Draft content has been cleaned up')
   if (lease.read_state === 'empty') return null
   if (lease.read_state !== 'leased' || !lease.storage_key) {
     throw new HttpError(500, 'Social Audio draft state is unavailable')

@@ -144,6 +144,11 @@ test('real snapshot checks return only the authorized paid order ID across retri
   }
   db.orders.push(order)
   storage.objects.set(order.snapshot_key, { body, contentType: 'application/json' })
+  const getObject = storage.getObject
+  storage.getObject = async (...args) => {
+    assert.equal(db.socialAudioSnapshotReads.size, 1)
+    return getObject(...args)
+  }
   const handler = createSocialAudioDownloadHandler({ getDb: () => db, storage })
   const call = async (input) => {
     const res = response()
@@ -156,6 +161,10 @@ test('real snapshot checks return only the authorized paid order ID across retri
     const res = await call(input)
     assert.equal(res.statusCode, 200)
     assert.deepEqual(res.body, { data: config, orderId })
+    assert.equal(db.socialAudioSnapshotReads.size, 0, JSON.stringify({
+      leases: [...db.socialAudioSnapshotReads.entries()],
+      releaseQueries: db.queries.filter(query => query.includes('DELETE FROM social_audio_snapshot_read_leases')),
+    }))
   }
   const foreign = await call({ ...input, draftToken: otherAccess.token })
   assert.equal(foreign.statusCode, 404)

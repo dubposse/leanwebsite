@@ -24,7 +24,8 @@ const PROCESS_PAID_SQL = `WITH paid AS (
         paid_at = now(),
         stripe_payment_intent_id = COALESCE(stripe_payment_intent_id, $4),
         customer_email = COALESCE(customer_email, $5)
-    WHERE id = $1 AND status = 'pending' AND amount_cents = $2 AND currency = $3 AND snapshot_key IS NOT NULL
+    WHERE id = $1 AND (status = 'pending' OR (status = 'failed' AND package_code = 'social-audio'))
+      AND amount_cents = $2 AND currency = $3 AND snapshot_key IS NOT NULL
     RETURNING id, draft_id
   ), locked AS (
     UPDATE drafts SET status = 'locked'
@@ -122,7 +123,7 @@ export async function processStripeEvent(event, sql = getSql()) {
     return record(sql, event, { orderId: order.id, outcome: 'mismatch', reviewReason: 'snapshot_missing' })
   }
 
-  if (order.status !== 'pending') {
+  if (order.status !== 'pending' && !(order.status === 'failed' && order.package_code === 'social-audio')) {
     // A repeated confirmation for an already paid order is normal; any other state with a payment needs a look.
     const result = await record(sql, event, {
       orderId: order.id,

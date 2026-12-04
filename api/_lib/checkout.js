@@ -33,6 +33,26 @@ const SELECT_OPEN_ORDERS_SQL = `SELECT id, status, package_code, amount_cents, c
 const INSERT_ORDER_SQL = `INSERT INTO orders (id, draft_id, package_code, amount_cents, currency)
   SELECT $1, d.id, $3, $4, $5 FROM drafts d WHERE d.id = $2 AND d.status = 'draft' RETURNING id`
 
+const INSERT_SOCIAL_AUDIO_ORDER_SQL = `/* social-audio-order-insert */
+  WITH order_guard AS MATERIALIZED (
+    SELECT id FROM orders WHERE draft_id = $2 AND status IN ('pending', 'paid')
+    ORDER BY id FOR UPDATE
+  ), draft_guard AS MATERIALIZED (
+    SELECT d.id FROM drafts d JOIN builders b ON b.id = d.builder_id
+    WHERE d.id = $2 AND d.status = 'draft' AND b.slug = 'social-audio'
+      AND (SELECT count(*) FROM order_guard) >= 0
+    FOR UPDATE OF d
+  ), state_guard AS MATERIALIZED (
+    SELECT s.draft_id FROM social_audio_draft_storage s
+    JOIN draft_guard d ON d.id = s.draft_id
+    WHERE s.cleanup_started_at IS NULL AND s.cleanup_completed_at IS NULL
+      AND s.cleanup_operation_id IS NULL
+    FOR UPDATE OF s
+  )
+  INSERT INTO orders (id, draft_id, package_code, amount_cents, currency)
+  SELECT $1, d.id, $3, $4, $5 FROM draft_guard d JOIN state_guard s ON s.draft_id = d.id
+  RETURNING id`
+
 const FAIL_ORDER_SQL = `UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending' RETURNING id`
 const FAIL_SOCIAL_AUDIO_ORDER_SQL = `UPDATE orders SET status = 'failed'
   WHERE id = $1 AND status = 'pending' AND package_code = 'social-audio'
@@ -489,7 +509,7 @@ export async function createCheckoutSession({
         let created
         if (consent) {
           const [orders, licenses] = await sql.transaction(txn => [
-            txn.query(INSERT_ORDER_SQL, [id, draft.id, pkg.code, pkg.amountCents, CURRENCY]),
+            txn.query(INSERT_SOCIAL_AUDIO_ORDER_SQL, [id, draft.id, pkg.code, pkg.amountCents, CURRENCY]),
             newSocialAudioConsentQuery(txn, id, consent),
           ])
           ;[created] = orders
