@@ -33,6 +33,7 @@ const DEFAULT_DATA = {
   theme: 'dark',
   contentFont: 'standard',
   contentColor: 'auto',
+  showEqualizerBars: true,
   spotify: '',
   soundcloud: '',
   bandcamp: '',
@@ -46,7 +47,7 @@ const DEFAULT_DATA = {
 }
 
 const FIELD_NAMES = [
-  'name', 'genre', 'tagline', 'bio', 'accent', 'theme', 'contentFont', 'contentColor',
+  'name', 'genre', 'tagline', 'bio', 'accent', 'theme', 'contentFont', 'contentColor', 'showEqualizerBars',
   'spotify', 'soundcloud', 'bandcamp', 'instagram', 'email', 'gigsHeading',
 ]
 
@@ -221,6 +222,7 @@ export function renderArtistBandBuilder(app) {
                     <label class="ab-field">Farbstil<select name="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="grad">Gradient</option></select></label>
                     <label class="ab-field">Schriftstil der Inhalte<select name="contentFont"><option value="standard">Standard</option><option value="genre">Genre-Stil</option><option value="claim">Claim-Stil</option></select></label>
                     <label class="ab-field">Textfarbe der Inhalte<select name="contentColor"><option value="auto">Automatisch</option><option value="accent">Akzentfarbe</option><option value="claim">Claim-Farbe</option></select></label>
+                    <label class="ab-consent ab-field-wide"><input name="showEqualizerBars" type="checkbox" checked><span>Animierte Equalizer-Balken anzeigen</span></label>
                     <label class="ab-field">Cover-Bild<span class="ab-file-control"><input id="ab-cover" type="file" accept="image/*"><span>Bild auswählen</span></span><span id="ab-cover-name" class="ab-field-hint">Wird als JPEG verarbeitet (max. 1,5 MB).</span></label>
                     <details class="ab-cover-help ab-field-wide">
                       <summary>Tipps für dein Cover-Bild</summary>
@@ -634,7 +636,9 @@ export function renderArtistBandBuilder(app) {
 
   function renderForm() {
     for (const key of FIELD_NAMES) {
-      form.elements[key].value = data[key] ?? DEFAULT_DATA[key]
+      const field = form.elements[key]
+      if (field.type === 'checkbox') field.checked = data[key] ?? DEFAULT_DATA[key]
+      else field.value = data[key] ?? DEFAULT_DATA[key]
     }
     for (const field of legalSection.querySelectorAll('[data-legal]')) {
       const value = data.legal[field.dataset.legal]
@@ -757,6 +761,7 @@ export function renderArtistBandBuilder(app) {
           ...loaded.data,
           contentFont: loaded.data.contentFont ?? DEFAULT_DATA.contentFont,
           contentColor: loaded.data.contentColor ?? DEFAULT_DATA.contentColor,
+          showEqualizerBars: loaded.data.showEqualizerBars ?? DEFAULT_DATA.showEqualizerBars,
           gigsHeading: loaded.data.gigsHeading?.trim() ? loaded.data.gigsHeading : DEFAULT_DATA.gigsHeading,
         })
         revision = 0
@@ -800,7 +805,7 @@ export function renderArtistBandBuilder(app) {
     }
     const key = event.target.name
     if (!FIELD_NAMES.includes(key) || event.target.tagName === 'SELECT') return
-    data[key] = event.target.value
+    data[key] = event.target.type === 'checkbox' ? event.target.checked : event.target.value
     markChanged()
   })
 
@@ -813,8 +818,11 @@ export function renderArtistBandBuilder(app) {
       return
     }
     const key = event.target.name
-    if (event.target.tagName !== 'SELECT' || !FIELD_NAMES.includes(key) || data[key] === event.target.value) return
-    data[key] = event.target.value
+    const isCheckbox = event.target.type === 'checkbox'
+    if ((!isCheckbox && event.target.tagName !== 'SELECT') || !FIELD_NAMES.includes(key)) return
+    const value = isCheckbox ? event.target.checked : event.target.value
+    if (data[key] === value) return
+    data[key] = value
     markChanged()
   })
 

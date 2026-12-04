@@ -33,6 +33,7 @@ function artistData(overrides = {}) {
     theme: 'dark',
     contentFont: 'standard',
     contentColor: 'auto',
+    showEqualizerBars: true,
     spotify: '',
     soundcloud: '',
     bandcamp: '',
@@ -309,6 +310,7 @@ describe('builder generators', () => {
     const legacy = artistData()
     delete legacy.contentFont
     delete legacy.contentColor
+    delete legacy.showEqualizerBars
 
     assert.deepEqual(validate(legacy), artistData())
     const html = generateArtistBandHtml(legacy, 2042)
@@ -319,6 +321,23 @@ describe('builder generators', () => {
     assert.match(css, /section\{width:min\(var\(--content-width\),calc\(100% - var\(--page-gutter\) - var\(--page-gutter\)\)\);margin-inline:var\(--page-gutter\);/)
     assert.match(css, /\.hero\{[^}]*padding:8vw var\(--page-gutter\) 6vw/)
     assert.equal((css.match(/{/g) ?? []).length, (css.match(/}/g) ?? []).length)
+  })
+
+  it('defaults legacy data to visible equalizer bars and omits the element when disabled in both packages', () => {
+    const legacy = artistData()
+    delete legacy.showEqualizerBars
+    const normalizedLegacy = validate(legacy)
+    assert.equal(normalizedLegacy.showEqualizerBars, true)
+    assert.match(generateArtistBandHtml(normalizedLegacy, 2042), /<div class="bars" aria-hidden="true">(?:<i><\/i>){12}<\/div>/)
+
+    for (const packageCode of ['artist-band-code-and-go', 'artist-band-rundum-sorglos']) {
+      const visible = generateArtistBandHtml(validate(artistData({ showEqualizerBars: true })), 2042, undefined, packageCode)
+      assert.match(visible, /<div class="bars" aria-hidden="true">(?:<i><\/i>){12}<\/div>/)
+      assert.match(visible, /\.bars i\{[^}]*animation:eq 1s ease-in-out infinite alternate/)
+
+      const hidden = generateArtistBandHtml(validate(artistData({ showEqualizerBars: false })), 2042, undefined, packageCode)
+      assert.doesNotMatch(hidden, /<div class="bars"/)
+    }
   })
 
   it('applies each selected content typography and color in generated HTML and CSS', () => {
@@ -373,6 +392,21 @@ describe('builder generators', () => {
       await saveDraft({ sql, put: storage.putObject, generators: defaultGenerators, draftId, draftToken, builderSlug: 'artist-band', data })
       const loaded = await loadDraft({ sql, get: storage.getObject, draftId, draftToken })
       assert.equal(loaded.data.contentFont, contentFont)
+    }
+  })
+
+  it('saves and restores the equalizer preference in Artist & Band drafts', async () => {
+    const sql = createFakeDb()
+    const storage = createFakeStorage()
+    const { draftId, draftToken } = await createDraft({ sql, builderSlug: 'artist-band' })
+
+    for (const showEqualizerBars of [false, true]) {
+      await saveDraft({
+        sql, put: storage.putObject, generators: defaultGenerators, draftId, draftToken,
+        builderSlug: 'artist-band', data: artistData({ showEqualizerBars }),
+      })
+      const loaded = await loadDraft({ sql, get: storage.getObject, draftId, draftToken })
+      assert.equal(loaded.data.showEqualizerBars, showEqualizerBars)
     }
   })
 

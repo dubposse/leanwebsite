@@ -53,6 +53,7 @@ export function generateArtistBandHtml(data, year, esc = escapeHtml, packageCode
   const [bg, fg, mut, card] = THEMES[theme]
   const contentFont = CONTENT_FONTS.includes(data.contentFont) ? data.contentFont : 'standard'
   const contentColor = CONTENT_COLORS.includes(data.contentColor) ? data.contentColor : 'auto'
+  const showEqualizerBars = data.showEqualizerBars !== false
   const links = [['Spotify', data.spotify], ['SoundCloud', data.soundcloud], ['Bandcamp', data.bandcamp], ['Instagram', data.instagram]]
     .map(([label, value]) => [label, safeUrl(value)])
     .filter(([, href]) => href)
@@ -164,7 +165,7 @@ ${legal.editorial ? `<h3>Verantwortlich für journalistisch-redaktionelle Inhalt
 <h3>7. Aktualisierung</h3><p>Diese Datenschutzerklärung gilt für die aktuelle technische Ausgestaltung der Website. Werden weitere Dienste, Funktionen oder Datenverarbeitungen hinzugefügt, muss sie entsprechend angepasst werden.</p>
 </section>
 <div id="website" class="site-main">
-<header class="hero"><div class="hero-content"><p class="genre">${esc(data.genre)}</p><h1><span>${name}</span></h1><p class="tag">${esc(data.tagline)}</p><div class="bars" aria-hidden="true">${'<i></i>'.repeat(12)}</div></div></header>
+<header class="hero"><div class="hero-content"><p class="genre">${esc(data.genre)}</p><h1><span>${name}</span></h1><p class="tag">${esc(data.tagline)}</p>${showEqualizerBars ? `<div class="bars" aria-hidden="true">${'<i></i>'.repeat(12)}</div>` : ''}</div></header>
 ${data.bio.trim() ? `<section class="content-section"><h2>Über</h2><p>${esc(data.bio).replace(/\n/g, '<br>')}</p></section>` : ''}
 ${tracks ? `<section class="content-section"><h2>Releases</h2>${tracks}</section>` : ''}
 ${gigs ? `<section class="content-section"><h2>${esc(data.gigsHeading?.trim() ? data.gigsHeading : 'Live')}</h2>${gigs}</section>` : ''}

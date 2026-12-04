@@ -117,7 +117,7 @@ function validateRows(value, BuilderValidationError) {
 export function validateArtistBandData(input, BuilderValidationError) {
   const fields = [
     'name', 'genre', 'tagline', 'bio', 'accent', 'theme', 'contentFont', 'contentColor', 'spotify', 'soundcloud',
-    'bandcamp', 'instagram', 'email', 'cover', 'tracks', 'gigsHeading', 'gigs', 'legal',
+    'bandcamp', 'instagram', 'email', 'cover', 'tracks', 'gigsHeading', 'gigs', 'legal', 'showEqualizerBars',
   ]
   if (!isPlainObject(input) || Object.keys(input).some((key) => !fields.includes(key))) {
     invalid(BuilderValidationError)
@@ -136,6 +136,9 @@ export function validateArtistBandData(input, BuilderValidationError) {
     contentColor: Object.hasOwn(input, 'contentColor')
       ? validateString(input, 'contentColor', BuilderValidationError, { max: 6 })
       : 'auto',
+    showEqualizerBars: Object.hasOwn(input, 'showEqualizerBars')
+      ? input.showEqualizerBars
+      : true,
     spotify: validateString(input, 'spotify', BuilderValidationError),
     soundcloud: validateString(input, 'soundcloud', BuilderValidationError),
     bandcamp: validateString(input, 'bandcamp', BuilderValidationError),
@@ -155,6 +158,7 @@ export function validateArtistBandData(input, BuilderValidationError) {
     || !Object.hasOwn(THEMES, data.theme)
     || !CONTENT_FONTS.includes(data.contentFont)
     || !CONTENT_COLORS.includes(data.contentColor)
+    || typeof data.showEqualizerBars !== 'boolean'
   ) {
     invalid(BuilderValidationError)
   }
