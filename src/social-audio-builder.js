@@ -3,6 +3,7 @@ import { SOCIAL_AUDIO_LICENSE_VERSION } from '../shared/music-license-version.js
 
 const DRAFT_REFERENCE_KEY = 'leanwebsite-social-audio-draft-v1'
 const DRAFT_SETTINGS_KEY = 'leanwebsite-social-audio-settings'
+const ORDER_REFERENCE_KEY = 'leanwebsite-social-audio-order-v1'
 const BUILDER = 'social-audio'
 const PACKAGE = 'social-audio'
 const ORDER_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -105,8 +106,8 @@ async function mountBuilder(app) {
   return window.socialAudio
 }
 
-function readDraftReference() {
-  const stored = localStorage.getItem(DRAFT_REFERENCE_KEY)
+function readDraftReference(storage = localStorage) {
+  const stored = storage.getItem(DRAFT_REFERENCE_KEY)
   if (!stored) return null
 
   try {
@@ -115,18 +116,27 @@ function readDraftReference() {
       return reference
     }
   } catch {
-    localStorage.removeItem(DRAFT_REFERENCE_KEY)
+    storage.removeItem(DRAFT_REFERENCE_KEY)
   }
 
-  localStorage.removeItem(DRAFT_REFERENCE_KEY)
+  storage.removeItem(DRAFT_REFERENCE_KEY)
   return null
 }
 
-function saveDraftReference(reference) {
-  localStorage.setItem(DRAFT_REFERENCE_KEY, JSON.stringify(reference))
+export function prepareSocialAudioBuilderSession(storage = localStorage) {
+  const previousReference = readDraftReference(storage)
+  if (!storage.getItem(ORDER_REFERENCE_KEY) && previousReference) {
+    storage.setItem(ORDER_REFERENCE_KEY, JSON.stringify(previousReference))
+  }
+  storage.removeItem(DRAFT_REFERENCE_KEY)
+  storage.removeItem(DRAFT_SETTINGS_KEY)
 }
 
-async function createDraft() {
+function saveDraftReference(reference, storage = localStorage) {
+  storage.setItem(DRAFT_REFERENCE_KEY, JSON.stringify(reference))
+}
+
+async function createDraft(storage = localStorage) {
   const response = await fetch('/api/drafts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -136,8 +146,13 @@ async function createDraft() {
   if (typeof reference.draftId !== 'string' || typeof reference.draftToken !== 'string') {
     throw new Error('Die Entwurfsreferenz fehlt in der Serverantwort.')
   }
-  saveDraftReference(reference)
+  saveDraftReference(reference, storage)
   return reference
+}
+
+export async function startFreshSocialAudioDraft(storage = localStorage, create = createDraft) {
+  prepareSocialAudioBuilderSession(storage)
+  return create(storage)
 }
 
 async function saveConfiguration(reference, data) {
@@ -169,6 +184,11 @@ async function startCheckout(reference) {
   if (typeof result.url !== 'string' || !result.url.startsWith('https://checkout.stripe.com/')) {
     throw new Error('Der Server hat keine gültige Checkout-Adresse geliefert.')
   }
+  try {
+    localStorage.setItem(ORDER_REFERENCE_KEY, JSON.stringify(reference))
+  } catch {
+    // The draft reference remains available as a legacy order-completion fallback.
+  }
   window.location.assign(result.url)
 }
 
@@ -178,52 +198,14 @@ export async function renderSocialAudioBuilder(app) {
     let reference = null
     let saveTimer
     let saveQueue = Promise.resolve()
-    let restoring = false
-    let localSettings = null
 
     try {
-      reference = readDraftReference()
-      localSettings = localStorage.getItem(DRAFT_SETTINGS_KEY)
+      reference = await startFreshSocialAudioDraft()
     } catch (error) {
-      audio.setMessage(`Der lokale Entwurfsspeicher ist nicht verfügbar. ${error.message}`)
+      audio.setMessage(`Ein neuer Entwurf konnte nicht gestartet werden. ${error.message}`)
     }
 
-    if (localSettings) {
-      try {
-        restoring = true
-        audio.setSettings(JSON.parse(localSettings))
-      } catch (error) {
-        audio.setMessage(`Der lokal gespeicherte Entwurf konnte nicht wiederhergestellt werden. ${error.message}`)
-      } finally {
-        restoring = false
-      }
-    }
-
-    if (reference) {
-      try {
-        const draftResponse = await fetch(`/api/drafts/${encodeURIComponent(reference.draftId)}`, {
-          headers: { Authorization: `Bearer ${reference.draftToken}` },
-        })
-        if (draftResponse.status === 404) {
-          localStorage.removeItem(DRAFT_REFERENCE_KEY)
-          reference = null
-        } else {
-          const draft = await readJsonResponse(draftResponse)
-          if (draft.builder !== BUILDER || !draft.data) {
-            throw new Error('Der gespeicherte Entwurf gehört nicht zum Social Audio Builder.')
-          }
-          restoring = true
-          audio.setSettings(draft.data)
-          localStorage.setItem(DRAFT_SETTINGS_KEY, JSON.stringify(draft.data))
-        }
-      } catch (error) {
-        audio.setMessage(`Der gespeicherte Entwurf konnte nicht geladen werden. ${error.message}`)
-      } finally {
-        restoring = false
-      }
-    }
-
-    audioSettingsChanged(audio, () => reference, value => { reference = value }, () => restoring, {
+    audioSettingsChanged(audio, () => reference, value => { reference = value }, () => false, {
       getQueue: () => saveQueue,
       setQueue: value => { saveQueue = value },
       getTimer: () => saveTimer,
@@ -247,11 +229,6 @@ export async function renderSocialAudioBuilder(app) {
 
 function audioSettingsChanged(audio, getReference, setReference, isRestoring, queue) {
   window.socialAudioSettingsChanged = (config) => {
-    try {
-      localStorage.setItem(DRAFT_SETTINGS_KEY, JSON.stringify(config))
-    } catch (error) {
-      audio.setMessage(`Der Entwurf konnte nicht lokal gespeichert werden. ${error.message}`)
-    }
     if (isRestoring()) return
 
     clearTimeout(queue.getTimer())

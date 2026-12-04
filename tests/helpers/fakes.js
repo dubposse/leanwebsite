@@ -13,7 +13,12 @@ export function createFakeDb() {
     fulfillments: new Map(),
     licenses: new Map(),
     events: new Map(),
+    socialAudioDraftStorage: new Map(),
+    socialAudioDraftCleanup: new Map(),
+    socialAudioDraftReads: new Map(),
     failNextWrite: false,
+    failNextSocialAudioCommit: false,
+    failNextSocialAudioRelease: false,
     failNextConsentWrite: false,
     failTransactionCommit: false,
     failFulfillmentWrite: false,
@@ -30,6 +35,166 @@ export function createFakeDb() {
 
   db.query = async (text, params = []) => {
     db.queries.push(text)
+
+    if (text.includes('/* social-audio-draft-state-init */')) {
+      const draft = db.drafts.find(item => item.id === params[0] && item.status === 'draft')
+      const builder = draft && db.builders.find(item => item.id === draft.builder_id)
+      if (!draft || builder?.slug !== 'social-audio') return []
+      if (!db.socialAudioDraftStorage.has(draft.id)) {
+        db.socialAudioDraftStorage.set(draft.id, {
+          previous_storage_key: null, pending_storage_key: null,
+          pending_expected_storage_key: null,
+          pending_operation_id: null, pending_until: null,
+        })
+      }
+      return [{ draft_id: draft.id }]
+    }
+
+    if (text.includes('/* social-audio-draft-state-ensure */')) {
+      const draft = db.drafts.find(item => item.id === params[0])
+      const builder = draft && db.builders.find(item => item.id === draft.builder_id)
+      if (!draft || builder?.slug !== 'social-audio') return []
+      if (!db.socialAudioDraftStorage.has(draft.id)) {
+        db.socialAudioDraftStorage.set(draft.id, {
+          previous_storage_key: null, pending_storage_key: null,
+          pending_expected_storage_key: null,
+          pending_operation_id: null, pending_until: null,
+        })
+      }
+      return [{ draft_id: draft.id }]
+    }
+
+    if (text.includes('/* social-audio-draft-recover-stale */')) {
+      const state = db.socialAudioDraftStorage.get(params[0])
+      if (state?.pending_storage_key && state.pending_until <= db.now()) {
+        db.socialAudioDraftCleanup.set(`${params[0]}:${state.pending_storage_key}`, {
+          draft_id: params[0], storage_key: state.pending_storage_key,
+          created_at: db.now(), eligible_after: new Date(db.now().getTime() + 2 * 60 * 1000),
+        })
+        Object.assign(state, {
+          pending_storage_key: null, pending_expected_storage_key: null,
+          pending_operation_id: null, pending_until: null,
+        })
+      }
+      return []
+    }
+
+    if (text.includes('/* social-audio-draft-save-reserve */')) {
+      const draft = db.drafts.find(item => item.id === params[0] && item.status === 'draft')
+      const builder = draft && db.builders.find(item => item.id === draft.builder_id)
+      const state = db.socialAudioDraftStorage.get(params[0])
+      if (!draft || (draft.storage_key ?? null) !== params[3] || !state
+        || builder?.slug !== 'social-audio' || state.pending_operation_id) return []
+      Object.assign(state, {
+        pending_storage_key: params[1], pending_expected_storage_key: params[3],
+        pending_operation_id: params[2],
+        pending_until: new Date(db.now().getTime() + 2 * 60 * 1000),
+      })
+      return [{ draft_id: params[0] }]
+    }
+
+    if (text.includes('/* social-audio-draft-save-commit */')) {
+      if (db.failNextSocialAudioCommit) {
+        db.failNextSocialAudioCommit = false
+        throw new Error('simulated Social Audio commit failure')
+      }
+      const draft = db.drafts.find(item => item.id === params[0] && item.status === 'draft')
+      const state = db.socialAudioDraftStorage.get(params[0])
+      if (!draft || !state || state.pending_storage_key !== params[1]
+        || state.pending_operation_id !== params[2]
+        || (draft.storage_key ?? null) !== (state.pending_expected_storage_key ?? null)
+        || state.pending_until <= db.now()) return []
+      const oldest = state.previous_storage_key
+      state.previous_storage_key = draft.storage_key ?? null
+      draft.storage_key = params[1]
+      Object.assign(state, {
+        pending_storage_key: null, pending_expected_storage_key: null,
+        pending_operation_id: null, pending_until: null,
+      })
+      if (oldest && oldest !== params[1]) {
+        db.socialAudioDraftCleanup.set(`${params[0]}:${oldest}`, {
+          draft_id: params[0], storage_key: oldest, created_at: db.now(), eligible_after: db.now(),
+        })
+      }
+      return [{ id: draft.id }]
+    }
+
+    if (text.includes('/* social-audio-draft-save-abandon */')) {
+      const draft = db.drafts.find(item => item.id === params[0])
+      const state = db.socialAudioDraftStorage.get(params[0])
+      if (!draft || !state || draft.storage_key === params[1]
+        || state.previous_storage_key === params[1]
+        || (state.pending_storage_key === params[1] && state.pending_operation_id !== params[2])) return []
+      if (state.pending_storage_key === params[1] && state.pending_operation_id === params[2]) {
+        Object.assign(state, {
+          pending_storage_key: null, pending_expected_storage_key: null,
+          pending_operation_id: null, pending_until: null,
+        })
+      }
+      const cleanupKey = `${params[0]}:${params[1]}`
+      const queued = db.socialAudioDraftCleanup.get(cleanupKey)
+      const eligibleAfter = new Date(db.now().getTime() + 2 * 60 * 1000)
+      db.socialAudioDraftCleanup.set(cleanupKey, {
+        ...(queued ?? {}),
+        draft_id: params[0], storage_key: params[1], created_at: db.now(),
+        eligible_after: queued?.eligible_after > eligibleAfter ? queued.eligible_after : eligibleAfter,
+      })
+      return [{ storage_key: params[1] }]
+    }
+
+    if (text.includes('/* social-audio-draft-cleanup-select */')) {
+      const draft = db.drafts.find(item => item.id === params[0])
+      const state = db.socialAudioDraftStorage.get(params[0])
+      if (!draft || !state) return []
+      return [...db.socialAudioDraftCleanup.values()]
+        .filter(item => item.draft_id === params[0]
+          && item.storage_key !== draft.storage_key
+          && item.storage_key !== state.previous_storage_key
+          && item.storage_key !== state.pending_storage_key
+          && item.eligible_after <= db.now()
+          && ![...db.socialAudioDraftReads.values()].some(lease =>
+            lease.draft_id === params[0] && lease.storage_key === item.storage_key && lease.lease_until > db.now()))
+        .slice(0, params[1])
+        .map(item => ({ storage_key: item.storage_key }))
+    }
+
+    if (text.includes('/* social-audio-draft-cleanup-delete */')) {
+      const draft = db.drafts.find(item => item.id === params[0])
+      const state = db.socialAudioDraftStorage.get(params[0])
+      const key = `${params[0]}:${params[1]}`
+      const leased = [...db.socialAudioDraftReads.values()].some(lease =>
+        lease.draft_id === params[0] && lease.storage_key === params[1] && lease.lease_until > db.now())
+      if (draft && state && draft.storage_key !== params[1]
+        && state.previous_storage_key !== params[1] && state.pending_storage_key !== params[1]
+        && !leased && db.socialAudioDraftCleanup.get(key)?.eligible_after <= db.now()
+        && db.socialAudioDraftCleanup.delete(key)) {
+        return [{ storage_key: params[1] }]
+      }
+      return []
+    }
+
+    if (text.includes('/* social-audio-draft-read-claim */')) {
+      const draft = db.drafts.find(item => item.id === params[0])
+      const builder = draft && db.builders.find(item => item.id === draft.builder_id)
+      const state = db.socialAudioDraftStorage.get(params[0])
+      if (!draft || builder?.slug !== 'social-audio' || !state) return []
+      if (state.pending_operation_id) return [{ read_state: 'saving', storage_key: null }]
+      if (!draft.storage_key) return [{ read_state: 'empty', storage_key: null }]
+      db.socialAudioDraftReads.set(params[1], {
+        draft_id: draft.id, storage_key: draft.storage_key,
+        lease_until: new Date(db.now().getTime() + 2 * 60 * 1000),
+      })
+      return [{ read_state: 'leased', storage_key: draft.storage_key }]
+    }
+
+    if (text.includes('/* social-audio-draft-read-release */')) {
+      if (db.failNextSocialAudioRelease) {
+        db.failNextSocialAudioRelease = false
+        throw new Error('simulated lease release failure')
+      }
+      db.socialAudioDraftReads.delete(params[0])
+      return [{ draft_id: params[0] }]
+    }
 
     if (text.includes('SELECT license_version, license_text_sha256, accepted_at')) {
       const license = db.licenses.get(params[0])
@@ -422,8 +587,11 @@ export function createFakeStorage() {
   const storage = {
     objects,
     putCalls: 0,
+    deleteCalls: 0,
+    deleteSignals: [],
     failPut: false,
     failGet: false,
+    failDelete: false,
     async putObject(key, body, { contentType = 'application/octet-stream', overwrite = true } = {}) {
       storage.putCalls += 1
 
@@ -439,6 +607,13 @@ export function createFakeStorage() {
 
       const object = objects.get(key)
       return object ? { key, body: Buffer.from(object.body), contentType: object.contentType } : null
+    },
+    async deleteObject(key, { signal } = {}) {
+      storage.deleteCalls += 1
+      storage.deleteSignals.push(signal ?? null)
+      if (storage.failDelete) throw new Error('simulated storage delete failure')
+      if (signal?.aborted) throw signal.reason ?? new Error('simulated aborted delete')
+      objects.delete(key)
     },
   }
 

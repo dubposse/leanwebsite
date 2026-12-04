@@ -4,7 +4,7 @@ import { loadOrderFulfillment } from '../_lib/fulfillment.js'
 import { defaultGenerators, isPlainObject } from '../_lib/generators.js'
 import { HttpError, readBearerToken, readJsonBody, sendError } from '../_lib/http.js'
 import { sendJson } from '../_lib/json.js'
-import { getObject, putObject } from '../_lib/storage.js'
+import { deleteObject, getObject, putObject } from '../_lib/storage.js'
 
 // Stays below the 4.5 MB request limit of Vercel functions. Larger images need a dedicated upload route.
 export const MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -21,7 +21,7 @@ function draftIdOf(req) {
 // No CORS headers are sent: the endpoints are for the same-origin site only.
 export function createDraftHandler({
   getDb = getSql,
-  storage = { getObject, putObject },
+  storage = { getObject, putObject, deleteObject },
   generators = defaultGenerators,
 } = {}) {
   return async function draft(req, res) {
@@ -38,7 +38,9 @@ export function createDraftHandler({
       const sql = getDb()
 
       if (req.method === 'GET') {
-        const loaded = await loadDraft({ sql, get: storage.getObject, draftId, draftToken })
+        const loaded = await loadDraft({
+          sql, get: storage.getObject, remove: storage.deleteObject, draftId, draftToken,
+        })
         if ((loaded.builder === 'artist-band' || loaded.builder === 'business') && loaded.status === 'draft') {
           const fulfillment = await loadOrderFulfillment({ sql, draftId, draftToken })
           if (fulfillment.data) loaded.fulfillmentData = fulfillment.data
@@ -55,6 +57,7 @@ export function createDraftHandler({
       const saved = await saveDraft({
         sql,
         put: storage.putObject,
+        remove: storage.deleteObject,
         generators,
         draftId,
         draftToken,

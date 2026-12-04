@@ -201,11 +201,11 @@ export async function getObject(key, { signal } = {}) {
   }
 }
 
-export async function deleteObject(key) {
+export async function deleteObject(key, { signal } = {}) {
   assertValidKey(key)
 
   const { client, bucket } = getStorage()
-  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }))
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal })
 }
 
 export async function objectExists(key) {

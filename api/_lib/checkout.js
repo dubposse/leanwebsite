@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { draftContentKeyOf, loadAuthorizedDraft, UUID_PATTERN } from './drafts.js'
+import { draftContentKeyOf, getDraftContentObject, loadAuthorizedDraft, UUID_PATTERN } from './drafts.js'
 import { defaultGenerators, renderWebsite, validateBuilderData } from './generators.js'
 import { logError } from './diagnostics.js'
 import { HttpError } from './http.js'
@@ -158,7 +158,7 @@ async function storageCall(operation) {
   try {
     return await operation()
   } catch (error) {
-    if (error?.code === 'OBJECT_EXISTS') throw error
+    if (error instanceof HttpError || error?.code === 'OBJECT_EXISTS') throw error
     logError('storage call', error)
     throw new CheckoutError(502, 'Storage unavailable')
   }
@@ -183,14 +183,30 @@ function orderCompleteUrl(siteUrl, checkout, builderSlug) {
 // The purchasable content: the website HTML generated on the server from the validated draft data. The draft
 // is read once; validation, generation and hashing all work on that single copy, so a concurrent save cannot
 // slip in between. Browser-supplied HTML is never used.
-async function readDraftContent({ storage, draft, generators, year, pkg }) {
+async function readDraftContent({ sql, storage, draft, generators, year, pkg }) {
   const key = draftContentKeyOf(draft)
 
-  if (!key) throw new CheckoutError(409, 'This draft has no saved content yet')
+  if (draft.builder_slug === 'social-audio' && draft.storage_key && !key) {
+    throw new CheckoutError(500, 'Saved draft content is unavailable')
+  }
+  if (!key && draft.builder_slug !== 'social-audio') {
+    throw new CheckoutError(409, 'This draft has no saved content yet')
+  }
 
-  const object = await storageCall(() => storage.getObject(key))
+  const object = await storageCall(() => getDraftContentObject({
+    sql,
+    get: storage.getObject,
+    remove: storage.deleteObject,
+    draft,
+  }))
 
-  if (!object || object.contentType !== 'application/json') {
+  if (!object) {
+    throw new CheckoutError(409, 'This draft has no saved content yet')
+  }
+  if (object.contentType !== 'application/json') {
+    if (draft.builder_slug === 'social-audio') {
+      throw new CheckoutError(500, 'Saved draft content is unavailable')
+    }
     throw new CheckoutError(409, 'This draft has no saved content yet')
   }
 
@@ -422,7 +438,7 @@ export async function createCheckoutSession({
     throw new CheckoutError(400, 'Fulfillment data is only accepted for Rundum-Sorglos orders')
   }
   const fulfillmentData = requiresFulfillment ? validateFulfillmentData(request.fulfillmentData, pkg.code) : null
-  const content = await readDraftContent({ storage, draft, generators, year, pkg })
+  const content = await readDraftContent({ sql, storage, draft, generators, year, pkg })
   const context = { sql, stripe, siteUrl, draft, pkg, storage, content }
 
   // Several attempts: a concurrent request may win the unique "one pending order per draft" index,

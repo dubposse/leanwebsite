@@ -16,6 +16,7 @@ const EMAIL_CONFIRMATION_PACKAGE_CODES = new Set([
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
+const SOCIAL_AUDIO_ORDER_REFERENCE_KEY = 'leanwebsite-social-audio-order-v1'
 
 const BUILDER_CONTEXTS = Object.freeze({
   'artist-band': Object.freeze({
@@ -27,7 +28,8 @@ const BUILDER_CONTEXTS = Object.freeze({
     path: '/builder/business',
   }),
   'social-audio': Object.freeze({
-    storageKey: 'leanwebsite-social-audio-draft-v1',
+    storageKey: SOCIAL_AUDIO_ORDER_REFERENCE_KEY,
+    legacyStorageKey: 'leanwebsite-social-audio-draft-v1',
     path: '/builder/social-audio',
   }),
 })
@@ -49,19 +51,20 @@ export function supportsOrderConfirmation(packageCode) {
   return CONFIRMATION_PACKAGE_CODES.has(packageCode)
 }
 
-function readCredentials(storageKey) {
+function readCredentials(storage, storageKey) {
+  if (!storageKey) return null
   try {
-    const value = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
-    return value
-      && typeof value === 'object'
-      && !Array.isArray(value)
-      && UUID.test(value.draftId)
-      && TOKEN.test(value.draftToken)
-      ? value
-      : null
+    const value = JSON.parse(storage.getItem(storageKey) ?? 'null')
+    return value && typeof value === 'object' && !Array.isArray(value)
+      && UUID.test(value.draftId) && TOKEN.test(value.draftToken) ? value : null
   } catch {
     return null
   }
+}
+
+export function readOrderCredentials(storage, context) {
+  return readCredentials(storage, context?.storageKey)
+    ?? readCredentials(storage, context?.legacyStorageKey)
 }
 
 async function postJson(url, credentials) {
@@ -307,7 +310,7 @@ export function renderOrderComplete(app) {
     return
   }
 
-  credentials = readCredentials(context.storageKey)
+  credentials = readOrderCredentials(localStorage, context)
 
   if (!credentials) {
     show('In diesem Browser fehlen gültige Bestelldaten. Öffne die Seite bitte im Browser, in dem du bestellt hast; gelöschte oder fehlende Zugangsdaten können hier nicht wiederhergestellt werden.', 'error')

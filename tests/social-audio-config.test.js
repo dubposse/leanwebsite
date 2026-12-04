@@ -52,7 +52,8 @@ test('Social Audio has one server-priced EUR product at 990 cents', () => {
   test('Social Audio order completion resolves its dedicated draft reference', () => {
     const context = resolveOrderCompleteContext('?builder=social-audio')
     assert.equal(context.builder, 'social-audio')
-    assert.equal(context.context.storageKey, 'leanwebsite-social-audio-draft-v1')
+    assert.equal(context.context.storageKey, 'leanwebsite-social-audio-order-v1')
+    assert.equal(context.context.legacyStorageKey, 'leanwebsite-social-audio-draft-v1')
     assert.equal(context.context.path, '/builder/social-audio')
   })
 })
