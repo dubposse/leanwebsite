@@ -524,6 +524,7 @@ rhythmPickerToggle.addEventListener("click", () => {
     updatePickerGroups();
     rhythmPickerPanel.hidden = false;
     rhythmPickerToggle.setAttribute("aria-expanded", "true");
+    if (phoneLayout.matches) rhythmPickerPanel.scrollIntoView({ block: "nearest", behavior: "instant" });
   } else {
     closeRhythmPicker();
     resumeAfterRhythmSelection(false);
@@ -577,7 +578,8 @@ rhythmPickerToggle.addEventListener("keydown", event => {
   closeRhythmPicker();
   resumeAfterRhythmSelection(false);
 });
-function leaveRhythmPicker() {
+function leaveRhythmPicker(event) {
+  if (compactPickers.matches && event.relatedTarget === null) return;
   setTimeout(() => {
     if (rhythmPickerPanel.hidden || document.activeElement === rhythmPickerToggle ||
         rhythmPickerPanel.contains(document.activeElement)) return;
@@ -587,6 +589,12 @@ function leaveRhythmPicker() {
 }
 rhythmPickerToggle.addEventListener("focusout", leaveRhythmPicker);
 rhythmPickerPanel.addEventListener("focusout", leaveRhythmPicker);
+document.addEventListener("pointerdown", event => {
+  if (!compactPickers.matches || rhythmPickerPanel.hidden ||
+      rhythmPickerPanel.contains(event.target) || rhythmPickerToggle.contains(event.target)) return;
+  closeRhythmPicker();
+  resumeAfterRhythmSelection(false);
+});
 const bassHint = controls.bass.closest(".slider-row").querySelector(".slider-label small");
 const defaultBassHint = bassHint.textContent;
 function updateBassForKit(kit, reset) {
@@ -636,6 +644,7 @@ function setSoundPickerOpen(open, restoreFocus = false) {
   }
   soundPickerPanel.hidden = !open;
   soundPickerToggle.setAttribute("aria-expanded", String(open));
+  if (open && phoneLayout.matches) soundPickerPanel.scrollIntoView({ block: "nearest", behavior: "instant" });
   if (restoreFocus) soundPickerToggle.focus();
 }
 
@@ -644,29 +653,28 @@ const soundTrack = soundPickerToggle.closest(".sound-track");
 const pitchPanel = document.querySelector(".pitch-panel");
 const recordDeck = document.querySelector(".record-deck");
 const recordModes = document.querySelector(".record-modes");
+const mobilePickerActions = document.querySelector(".mobile-picker-actions");
 const repeatControls = document.querySelector(".repeat-controls");
-const playerBottom = document.querySelector(".player-bottom");
-const timeline = playerBottom.querySelector(".timeline");
 const rhythmSelector = document.querySelector(".rhythm-selector");
 const controlsPanel = document.querySelector(".controls");
 const controlsDivider = controlsPanel.querySelector(".divider");
 const trackName = document.getElementById("track-name");
 const nowPlayingInfo = trackName.parentElement;
-const rhythmButtonText = rhythmPickerToggle.querySelector(".sound-track-text");
 
 function updatePickerLocations() {
   const focused = document.activeElement;
   const restoreFocus = soundTrack.contains(focused) || pitchPanel.contains(focused) || soundPickerPanel.contains(focused) ||
-    rhythmSelector.contains(focused);
+    rhythmSelector.contains(focused) || rhythmPickerPanel.contains(focused);
+  mobilePickerActions.hidden = !phoneLayout.matches;
   if (phoneLayout.matches) {
-    playerBottom.insertBefore(rhythmSelector, timeline);
-    rhythmButtonText.append(trackName);
+    nowPlayingInfo.append(trackName);
+    mobilePickerActions.append(rhythmSelector, soundTrack);
+    recordModes.insertBefore(rhythmPickerPanel, soundPickerPanel);
     recordModes.insertBefore(pitchPanel, repeatControls);
-    playerBottom.insertBefore(soundTrack, timeline);
-    playerBottom.insertBefore(soundPickerPanel, timeline);
   } else {
     nowPlayingInfo.append(trackName);
     controlsPanel.insertBefore(rhythmSelector, controlsDivider);
+    rhythmSelector.append(rhythmPickerPanel);
     soundTrack.append(pitchPanel);
     recordDeck.append(soundTrack);
     recordModes.insertBefore(soundPickerPanel, repeatControls);

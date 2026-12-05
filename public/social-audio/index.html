@@ -29,7 +29,7 @@
           <div class="intro-copy">
             <span class="intro-index">SOUND GOOD. LOOK GOOD.</span>
             <p>Dein nächster Post verdient <br>einen eigenen Sound.</p>
-            <span>Rhythmus wählen, Melodie gestalten und probehören. Den WAV-Loop nach dem Kauf herunterladen. <br>Keine Musik-Skills nötig.</span>
+            <span>Rhythmus wählen, Melodie gestalten und probehören. <br>Keine Musik-Skills nötig.</span>
           </div>
         </div>
       </div>
@@ -137,6 +137,7 @@
                 </div>
               </div>
               </div>
+              <div class="mobile-picker-actions" hidden></div>
               <fieldset id="sound-picker-panel" class="sound-picker-panel" hidden>
                 <legend>MELODIE-SOUND WÄHLEN</legend>
                 <label class="picker-group" for="sound-group">KLANGFAMILIE <select id="sound-group"></select></label>
@@ -187,13 +188,23 @@
           </div>
         </div>
         <p class="bottom-note">KOSTENLOS GESTALTEN &amp; PROBEHÖREN · DOWNLOAD NACH ZAHLUNGSBESTÄTIGUNG</p>
-        <p class="download-terms">Nach Zahlungsbestätigung kannst du deine WAV-Datei 24 Stunden lang beliebig oft herunterladen. Sichere sie dauerhaft selbst; deine erworbenen Musiknutzungsrechte gelten zeitlich unbegrenzt.</p>
-        <div class="download-terms">
-          <strong>Dein Sound. Deine Inhalte.</strong>
-          <p>Ein individuell gestalteter Musik-Loop als WAV-Datei inklusive zeitlich unbegrenzter Musiknutzungsrechte für private und gewerbliche Inhalte. Einmalig 9,90 €, keine laufenden Kosten, weltweit nutzbar und ohne Namensnennung.</p>
-          <p>Ein personalisierter Lizenznachweis als PDF ist vorgesehen. WAV-Datei und Lizenznachweis stehen nach Zahlungsbestätigung 24 Stunden zum Download bereit; sichere beide dauerhaft selbst. Die Nutzungsrechte sind zeitlich und räumlich unbegrenzt und nicht ausschließlich.</p>
-          <p>Du hast ein 14-tägiges <a href="/widerruf">Widerrufsrecht</a>, auch wenn du deinen Musik-Loop bereits heruntergeladen hast.</p>
-          <label><input id="music-license-consent" type="checkbox"> Ich habe die <a href="/musiknutzungsrechte" target="_blank" rel="noopener noreferrer">Musiknutzungsrechte</a> (Version 1.0) gelesen und akzeptiere diese.</label>
+        <div class="download-terms purchase-info">
+          <section class="purchase-info-section">
+            <h3>Dein Sound. Deine Inhalte.</h3>
+            <p>Gestalte deinen eigenen Musik-Loop. Du darfst die WAV-Datei weltweit und zeitlich unbegrenzt für eigene private und gewerbliche Projekte einsetzen (nicht exklusive Lizenz, keine Weitergabe oder Weiterverkauf an Dritte). Einmalig 9,90 €, keine laufenden Kosten, keine Namensnennung erforderlich.</p>
+          </section>
+          <section class="purchase-info-section">
+            <h3>Download &amp; Lizenznachweis</h3>
+            <p>Deine WAV-Datei und dein personalisierter Lizenznachweis (PDF) stehen nach Zahlungsbestätigung 24 Stunden lang zum Download bereit.</p>
+          </section>
+          <section class="purchase-info-section">
+            <h3>Widerrufsrecht</h3>
+            <p>Du hast ein 14-tägiges <a href="/widerruf">Widerrufsrecht</a>, auch wenn du deinen Musik-Loop bereits heruntergeladen hast.</p>
+          </section>
+          <section class="purchase-info-section">
+            <h3>Zustimmung</h3>
+            <label class="purchase-consent"><input id="music-license-consent" type="checkbox"><span>Ich habe die <a href="/musiknutzungsrechte" target="_blank" rel="noopener noreferrer">Musiknutzungsrechte</a><span id="music-license-version"></span> gelesen und akzeptiere diese.</span></label>
+          </section>
         </div>
         <p id="message" class="message" role="status" aria-live="polite"></p>
       </section>
