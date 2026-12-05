@@ -1,4 +1,5 @@
 import { getPackagesForBuilder } from '../shared/packages.js'
+import { SEO_PAGES } from '../shared/seo.js'
 import {
   HOSTING_DOMAIN_DETAILS,
   PACKAGE_COPY,
@@ -183,7 +184,7 @@ async function encodeCover(file) {
 }
 
 export function renderArtistBandBuilder(app) {
-  document.title = 'Artist & Band Website erstellen – LeanWebsite'
+  document.title = SEO_PAGES['/builder/artist-band'].title
   app.classList.add('app-builder')
   app.innerHTML = `
     <div class="ab-page">

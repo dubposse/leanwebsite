@@ -1,8 +1,9 @@
 import privacyPolicyMarkdown from './data/privacy-policy.md?raw'
+import { SEO_PAGES } from '../shared/seo.js'
 import { renderMarkdown } from './markdown.js'
 
 export function renderPrivacyPolicyPage(app) {
-  document.title = 'Datenschutzerklärung – LeanWebsite Studio'
+  document.title = SEO_PAGES['/datenschutz'].title
   app.classList.remove('app-builder', 'business-builder')
   app.innerHTML = `
     <div class="privacy-page">

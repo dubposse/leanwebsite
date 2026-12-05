@@ -1,10 +1,11 @@
 import withdrawalMarkdown from './data/withdrawal-page.md?raw'
+import { SEO_PAGES } from '../shared/seo.js'
 import { renderWithdrawalMarkdown } from './withdrawal-markdown.js'
 
 const EMPTY_VALUE = 'Nicht angegeben'
 
 export function renderWithdrawalPage(app) {
-  document.title = 'Widerruf – LeanWebsite Studio'
+  document.title = SEO_PAGES['/widerruf'].title
   app.classList.remove('app-builder', 'business-builder')
   app.innerHTML = `
     <div class="privacy-page withdrawal-page">

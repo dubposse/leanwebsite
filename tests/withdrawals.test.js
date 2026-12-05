@@ -122,6 +122,7 @@ describe('withdrawal page and persistence migration', () => {
   const markdown = readFileSync(new URL('../src/data/withdrawal-page.md', import.meta.url), 'utf8')
   const migration = readFileSync(new URL('../db/migrations/0006_withdrawals.sql', import.meta.url), 'utf8')
   const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')
+  const landing = readFileSync(new URL('../src/landing-page.js', import.meta.url), 'utf8')
   const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))
   const artistBuilder = readFileSync(new URL('../src/artist-band-builder.js', import.meta.url), 'utf8')
   const businessBuilder = readFileSync(new URL('../src/business-builder.js', import.meta.url), 'utf8')
@@ -155,13 +156,13 @@ describe('withdrawal page and persistence migration', () => {
 
   it('routes both slash forms and links the landing page and both builders', () => {
     assert.match(main, /path === '\/widerruf'/)
-    for (const source of [main, artistBuilder, businessBuilder]) {
+    for (const source of [landing, artistBuilder, businessBuilder]) {
       assert.match(source, /href="\/widerruf">Widerruf/)
-      assert.match(source, /href="\/datenschutz">Datenschutzerklärung/)
+      assert.match(source, /href="\/datenschutz">Datenschutz/)
       assert.match(source, /href="https:\/\/matthiasbrehm\.de\/impressum"/)
     }
-    assert.ok(vercel.rewrites.some(({ source, destination }) => source === '/widerruf' && destination === '/index.html'))
-    assert.ok(vercel.rewrites.some(({ source, destination }) => source === '/widerruf/' && destination === '/index.html'))
+    assert.ok(vercel.rewrites.some(({ source, destination }) => source === '/widerruf' && destination === '/seo/widerruf.html'))
+    assert.ok(vercel.rewrites.some(({ source, destination }) => source === '/widerruf/' && destination === '/seo/widerruf.html'))
   })
 
   it('creates only the requested withdrawal table and permitted status values', () => {

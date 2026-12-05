@@ -39,14 +39,15 @@ tests/                Offline-Tests (Hilfsfunktionen und Fakes in tests/helpers/
 public/               Statische Assets
   social-audio/       Social-Audio-Oberfläche und 102 WAV-Samples
 _reference/           Referenzmaterial, nicht Teil der Anwendung
-vercel.json           Rewrites auf index.html
+vercel.json           Rewrites und Indexierungsausschlüsse
 ```
 
 ## Frontend
 
 
 - Vite mit Vanilla JavaScript (ES-Module) und CSS, keine UI-Frameworks.
-- Auslieferung über `index.html`. Das Routing erfolgt clientseitig in `src/main.js` anhand von `window.location.pathname`; `vercel.json` leitet `/builder/artist-band`, `/builder/business`, `/builder/social-audio`, `/datenschutz`, `/widerruf` und `/order/complete` auf `index.html` um.
+- Das Routing erfolgt clientseitig in `src/main.js` anhand von `window.location.pathname`. Beim Build erzeugt `scripts/build-seo.js` aus der Vite-HTML-Hülle die Landingpage, seitenspezifische HTML-Varianten und die Sitemap anhand von `shared/seo.js`. `vercel.json` leitet die öffentlichen URLs auf die jeweiligen Varianten um; die Landingpage enthält ihre Builder-Links bereits im initialen HTML.
+- Bestellabschluss, technische SEO-Ausgabepfade, die direkt aufrufbare Social-Audio-Vorlage und Hosts außerhalb der Produktionsdomain erhalten `X-Robots-Tag: noindex`. Preview-Builds enthalten zusätzlich ein `noindex`-Meta-Tag. Die SEO-Varianten liefern Metadaten statisch aus; die Builder- und Rechtsseiten selbst werden weiterhin clientseitig gerendert.
 - Drei Builder: Artist & Band, Business und Social Audio. Die beiden Website-Builder haben eigene Mobil-Ansichten (Umschalter Formular/Vorschau); Social Audio ist ein eigenständiges responsives Studio.
 - Social Audio übernimmt Oberfläche und Audio-Engine aus `_reference/social-audio/`; die produktiv ausgelieferten Dateien liegen ausschließlich unter `public/social-audio/`.
 - Die Live-Vorschau läuft in einem `iframe` mit `sandbox`-Attribut (Artist & Band: `sandbox=""`, Business: `allow-scripts allow-popups`).

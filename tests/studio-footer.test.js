@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { renderCheckoutReview } from '../shared/checkout-review.js'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const main = read('../src/main.js')
+const main = read('../src/landing-page.js')
 const artist = read('../src/artist-band-builder.js')
 const business = read('../src/business-builder.js')
 const privacy = read('../src/privacy-policy-page.js')

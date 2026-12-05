@@ -5,7 +5,7 @@ export const builders = [
     category: 'Für Kreative',
     description: 'Ein eigener Auftritt für deine Musik, deine Kunst und alles, was dich ausmacht.',
     audience: 'Künstler & Bands',
-    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>',
     url: '/builder/artist-band',
   },
   {
@@ -20,11 +20,11 @@ export const builders = [
   {
     id: 'social-audio',
     name: 'Social Audio',
-    category: 'Für Kreative',
-    description: 'Gestalte deinen eigenen Musik-Loop für Social Media und andere Inhalte.',
+    category: 'Für Deinen Content',
+    description: 'Gestalte deinen eigenen Musik-Loop für Social Media und andere Inhalte - inklusive Nutzungslizenz beim Kauf.',
     audience: 'Creator & Content-Teams',
     price: '',
-    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><g transform="rotate(-18 12 12)" fill="#d2f66d" stroke="none"><rect x="1" y="4.5" width="4" height="15" rx="3"/><rect x="7" y="0.5" width="4" height="23" rx="3"/><rect x="13" y="2.5" width="4" height="19" rx="3"/><rect x="19" y="7" width="4" height="10" rx="3"/></g></svg>',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="23" viewBox="0 0 26 23" fill="currentColor" focusable="false"><rect x="2" y="4" width="4" height="15" rx="3"/><rect x="8" y="0" width="4" height="23" rx="3"/><rect x="14" y="2" width="4" height="19" rx="3"/><rect x="20" y="6.5" width="4" height="10" rx="3"/></svg>',
     url: '/builder/social-audio',
   },
 ]

@@ -1,4 +1,5 @@
 import { generateBusinessHtml } from '../shared/business-template.js'
+import { SEO_PAGES } from '../shared/seo.js'
 import { businessOperatorErrors, BUSINESS_OPERATOR_CHOICES, BUSINESS_OPERATOR_DEFAULTS, BUSINESS_OPERATOR_LIMITS } from '../shared/business-operator.js'
 import {
   HOSTING_DOMAIN_DETAILS,
@@ -411,7 +412,7 @@ function validationWarnings(data) {
 }
 
 export function renderBusinessBuilder(app) {
-  document.title = 'Business Website erstellen – LeanWebsite'
+  document.title = SEO_PAGES['/builder/business'].title
   app.classList.remove('app-builder')
   app.classList.add('business-builder')
   app.innerHTML = `

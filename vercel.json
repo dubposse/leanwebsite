@@ -2,20 +2,51 @@
   "crons": [
     { "path": "/api/cron/social-audio-cleanup", "schedule": "0 3 * * *" }
   ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "missing": [{ "type": "host", "value": "leanwebsite-studio\\.matthiasbrehm\\.de" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    },
+    {
+      "source": "/seo/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    },
+    {
+      "source": "/order/complete",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    },
+    {
+      "source": "/order/complete/",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    },
+    {
+      "source": "/social-audio/index.html",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    },
+    {
+      "source": "/social-audio/",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    },
+    {
+      "source": "/social-audio",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    }
+  ],
   "rewrites": [
-    { "source": "/builder/artist-band", "destination": "/index.html" },
-    { "source": "/builder/artist-band/", "destination": "/index.html" },
-    { "source": "/builder/business", "destination": "/index.html" },
-    { "source": "/builder/business/", "destination": "/index.html" },
-    { "source": "/builder/social-audio", "destination": "/index.html" },
-    { "source": "/builder/social-audio/", "destination": "/index.html" },
-    { "source": "/datenschutz", "destination": "/index.html" },
-    { "source": "/datenschutz/", "destination": "/index.html" },
-    { "source": "/widerruf", "destination": "/index.html" },
-    { "source": "/widerruf/", "destination": "/index.html" },
-    { "source": "/musiknutzungsrechte", "destination": "/index.html" },
-    { "source": "/musiknutzungsrechte/", "destination": "/index.html" },
-    { "source": "/order/complete", "destination": "/index.html" },
-    { "source": "/order/complete/", "destination": "/index.html" }
+    { "source": "/builder/artist-band", "destination": "/seo/builder/artist-band.html" },
+    { "source": "/builder/artist-band/", "destination": "/seo/builder/artist-band.html" },
+    { "source": "/builder/business", "destination": "/seo/builder/business.html" },
+    { "source": "/builder/business/", "destination": "/seo/builder/business.html" },
+    { "source": "/builder/social-audio", "destination": "/seo/builder/social-audio.html" },
+    { "source": "/builder/social-audio/", "destination": "/seo/builder/social-audio.html" },
+    { "source": "/datenschutz", "destination": "/seo/datenschutz.html" },
+    { "source": "/datenschutz/", "destination": "/seo/datenschutz.html" },
+    { "source": "/widerruf", "destination": "/seo/widerruf.html" },
+    { "source": "/widerruf/", "destination": "/seo/widerruf.html" },
+    { "source": "/musiknutzungsrechte", "destination": "/seo/musiknutzungsrechte.html" },
+    { "source": "/musiknutzungsrechte/", "destination": "/seo/musiknutzungsrechte.html" },
+    { "source": "/order/complete", "destination": "/seo/order-complete.html" },
+    { "source": "/order/complete/", "destination": "/seo/order-complete.html" }
   ]
 }

@@ -1,8 +1,9 @@
 import licenseMarkdown from '../shared/music-licenses/1.0.md?raw'
+import { SEO_PAGES } from '../shared/seo.js'
 import { renderMarkdown } from './markdown.js'
 
 export function renderMusicLicensePage(app) {
-  document.title = 'Musiknutzungsrechte – Social Audio | LeanWebsite Studio'
+  document.title = SEO_PAGES['/musiknutzungsrechte'].title
   app.classList.remove('app-builder', 'business-builder')
   app.innerHTML = `
     <div class="privacy-page">

@@ -388,11 +388,6 @@ h2 {
   box-shadow: 0 14px 35px rgba(34, 53, 39, 0.07);
 }
 
-.builder-card[aria-pressed='true'] {
-  border-color: #9fbd62;
-  box-shadow: 0 0 0 2px rgba(181, 216, 112, 0.35);
-}
-
 .card-topline,
 .card-bottom {
   display: flex;
@@ -419,18 +414,11 @@ h2 {
 }
 
 .builder-card[data-builder-id='social-audio'] .card-icon {
-  position: relative;
-  isolation: isolate;
-  background: transparent;
-}
-
-.builder-card[data-builder-id='social-audio'] .card-icon::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: inherit;
-  background: #eff5e5;
-  content: '';
+  width: 31px;
+  height: 31px;
+  border-radius: 10px;
+  background: var(--green);
+  color: #181d0e;
   transform: rotate(-18deg);
 }
 
@@ -493,21 +481,6 @@ h2 {
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-}
-
-.selection-status {
-  min-height: 20px;
-  margin: 17px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-}
-
-.status-link {
-  color: #405640;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .closing-note {
@@ -935,6 +908,12 @@ h2 {
     height: 28px;
     border-radius: 8px;
     font-size: 15px;
+  }
+
+  .builder-card[data-builder-id='social-audio'] .card-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
   }
 
   .header-link {

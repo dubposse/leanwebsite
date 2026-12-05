@@ -1,4 +1,5 @@
 import { formatSocialAudioExpiry, startSocialAudioExpiryMonitor } from './social-audio-expiry.js'
+import { SEO_PAGES } from '../shared/seo.js'
 import { SOCIAL_AUDIO_LICENSE_VERSION } from '../shared/music-license-version.js'
 
 const DRAFT_REFERENCE_KEY = 'leanwebsite-social-audio-draft-v1'
@@ -86,8 +87,9 @@ async function mountBuilder(app) {
   const template = new DOMParser().parseFromString(await response.text(), 'text/html')
   const shell = template.body.querySelector('.page-shell')
   if (!shell) throw new Error('Die Builder-Vorlage enthält keine Studio-Oberfläche.')
+  shell.querySelector('#music-license-version').textContent = ` (Version ${SOCIAL_AUDIO_LICENSE_VERSION})`
   app.replaceChildren(shell)
-  document.title = 'Social Audio – Builder | LeanWebsite Studio'
+  document.title = SEO_PAGES['/builder/social-audio'].title
 
   const stylesheet = document.createElement('link')
   stylesheet.rel = 'stylesheet'
