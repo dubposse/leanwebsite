@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://leanwebsite-studio.matthiasbrehm.de/sitemap.xml
