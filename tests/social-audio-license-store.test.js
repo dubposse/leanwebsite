@@ -121,6 +121,16 @@ test('a write failure can be retried without changing the reserved integrity met
   assert.equal(h.license.attempt_count, 2)
 })
 
+test('a different layout cannot replace a reserved PDF when the object is missing', async () => {
+  const h = harness({ status: 'retryable_error', pdf_sha256: hash, pdf_size: pdf.length })
+  const replacement = Buffer.from('%PDF-1.7\nnew layout')
+  assert.deepEqual(await h.run({}, { createCandidate: async () => replacement }), { status: 'needs_review' })
+  assert.equal(h.license.error_code, 'pdf_reservation_failed')
+  assert.equal(h.license.pdf_sha256, hash)
+  assert.equal(h.license.pdf_size, pdf.length)
+  assert.equal(h.objects.size, 0)
+})
+
 test('expired leases from hard failures stop at ten claims, including concurrent retries', async () => {
   const h = harness()
   h.storage.getObject = async () => new Promise(() => {})

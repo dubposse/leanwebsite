@@ -291,7 +291,7 @@ function stopPlayback() {
   cancelAnimationFrame(frame);
   document.body.classList.remove("is-playing");
   playButton.setAttribute("aria-label", "Loop abspielen");
-  playButton.querySelector("span").textContent = "▶";
+  playButton.querySelector("path").setAttribute("d", "M3 2 13 8 3 14Z");
   document.getElementById("player-title").textContent = "Ready when you are.";
   document.getElementById("player-subtitle").textContent = "Drück Play und hör rein.";
   document.getElementById("progress").style.width = "0%";
@@ -1258,7 +1258,7 @@ playButton.addEventListener("click", async () => {
     source.start(startedAt);
     document.body.classList.add("is-playing");
     playButton.setAttribute("aria-label", "Wiedergabe stoppen");
-    playButton.querySelector("span").textContent = "■";
+    playButton.querySelector("path").setAttribute("d", "M3 3h10v10H3Z");
     document.getElementById("player-title").textContent = "Sounds like you.";
     document.getElementById("player-subtitle").textContent = "Dein Loop läuft auf Repeat.";
     tick();

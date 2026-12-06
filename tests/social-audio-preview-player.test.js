@@ -13,6 +13,13 @@ function extractFunction(name) {
   return app.slice(start, end + 3)
 }
 
+test('main player and skip mode use SVG icons across playback states', () => {
+  assert.match(html, /class="record-mode mode-skip"[^\n]*<span aria-hidden="true"><svg[^\n]*stroke="currentColor"/)
+  assert.match(html, /id="play"[^\n]*aria-label="Loop abspielen"[^\n]*<svg aria-hidden="true"[^\n]*fill="currentColor"[^\n]*<path d="M3 2 13 8 3 14Z"/)
+  assert.match(extractFunction('stopPlayback'), /playButton\.querySelector\("path"\)\.setAttribute\("d", "M3 2 13 8 3 14Z"\)/)
+  assert.match(app, /playButton\.setAttribute\("aria-label", "Wiedergabe stoppen"\);\n\s*playButton\.querySelector\("path"\)\.setAttribute\("d", "M3 3h10v10H3Z"\)/)
+})
+
 test('preview uses custom controls without a native audio element', () => {
   assert.doesNotMatch(html, /<audio\b/)
   for (const id of ['wav-play', 'wav-current', 'wav-total', 'wav-volume', 'wav-loop']) {
