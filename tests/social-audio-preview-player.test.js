@@ -20,6 +20,31 @@ test('main player and skip mode use SVG icons across playback states', () => {
   assert.match(app, /playButton\.setAttribute\("aria-label", "Wiedergabe stoppen"\);\n\s*playButton\.querySelector\("path"\)\.setAttribute\("d", "M3 3h10v10H3Z"\)/)
 })
 
+test('WAV preview buttons use currentColor SVGs across playback states', () => {
+  for (const id of ['prepare-wav-preview', 'wav-play']) {
+    assert.match(html, new RegExp(`id="${id}"[^\n]*<svg[^\n]*fill="currentColor"[^\n]*<path d="M3 2 13 8 3 14Z"`))
+  }
+  const attributes = {}
+  const path = { setAttribute: (name, value) => { attributes[name] = value } }
+  const button = {
+    setAttribute: (name, value) => { attributes[name] = value },
+    querySelector: selector => { assert.equal(selector, 'path'); return path }
+  }
+  const preview = { playing: false, loop: true }
+  const loopButton = { classList: { toggle() {} }, setAttribute() {} }
+  const update = new Function('wavPreview', 'wavPlayButton', 'wavLoopButton', 'updateWavPlayhead', `${extractFunction('updateWavControls')}; return updateWavControls`)(preview, button, loopButton, () => {})
+  for (const [playing, label, icon] of [
+    [false, 'Vorschau abspielen', 'M3 2 13 8 3 14Z'],
+    [true, 'Vorschau pausieren', 'M3 3h10v10H3Z'],
+    [false, 'Vorschau abspielen', 'M3 2 13 8 3 14Z']
+  ]) {
+    preview.playing = playing
+    update()
+    assert.equal(attributes['aria-label'], label)
+    assert.equal(attributes.d, icon)
+  }
+})
+
 test('preview uses custom controls without a native audio element', () => {
   assert.doesNotMatch(html, /<audio\b/)
   for (const id of ['wav-play', 'wav-current', 'wav-total', 'wav-volume', 'wav-loop']) {

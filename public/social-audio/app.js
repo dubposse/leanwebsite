@@ -1373,7 +1373,7 @@ function updateWavPlayhead() {
 function updateWavControls() {
   const playing = wavPreview.playing;
   wavPlayButton.setAttribute("aria-label", playing ? "Vorschau pausieren" : "Vorschau abspielen");
-  wavPlayButton.firstElementChild.textContent = playing ? "■" : "▶";
+  wavPlayButton.querySelector("path").setAttribute("d", playing ? "M3 3h10v10H3Z" : "M3 2 13 8 3 14Z");
   wavLoopButton.classList.toggle("is-active", wavPreview.loop);
   wavLoopButton.setAttribute("aria-pressed", String(wavPreview.loop));
   updateWavPlayhead();
