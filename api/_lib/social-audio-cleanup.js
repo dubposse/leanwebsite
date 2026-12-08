@@ -446,6 +446,13 @@ function skipped(summary, category, reason) {
   summary.skippedReasons[reason] = (summary.skippedReasons[reason] ?? 0) + 1
 }
 
+function logPaidDraftCleanup(logger, details) {
+  try {
+    logger.info(JSON.stringify({ event: 'social_audio_paid_draft_cleanup', ...details }))
+  } catch {
+  }
+}
+
 function isDraftObjectKey(key, draftId) {
   return key === `drafts/${draftId}/content`
     || new RegExp(`^drafts/${draftId}/content-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, 'i').test(key)
@@ -1493,29 +1500,55 @@ export async function enqueuePaidSocialAudioDraftCleanup({ sql, storage, orderId
       LEFT JOIN social_audio_draft_storage s ON s.draft_id = d.id
     WHERE o.id = $1`, [orderId])
   if (!order || order.builder_slug !== 'social-audio' || order.package_code !== 'social-audio'
-    || order.status !== 'paid') return false
+    || order.status !== 'paid') {
+    logPaidDraftCleanup(logger, { status: 'skipped', reason: 'order_not_eligible', claimed: false })
+    return false
+  }
   const orders = await getOrdersForDraft(boundedSql, order.draft_id)
   const stripeClient = typeof stripe === 'function' ? stripe() : stripe
+  const expectedLivemode = getConfiguredStripeLivemode(env)
   const summary = emptySummary(false)
   const sessionCache = new Map()
   const validation = await validateDraftOrderHistory({
     sql: boundedSql, orders, storage, stripe: stripeClient,
-    expectedLivemode: getConfiguredStripeLivemode(env), summary, signal, sessionCache,
+    expectedLivemode, summary, signal, sessionCache,
   })
-  if (validation.state !== 'safe' || !validation.isPaid) return false
+  if (validation.state !== 'safe' || !validation.isPaid) {
+    logPaidDraftCleanup(logger, { status: 'skipped',
+      reason: validation.state === 'safe' ? 'no_paid_order' : validation.state, claimed: false })
+    return false
+  }
   const draft = await getDraftForCleanup(boundedSql, order.draft_id)
   const claimed = await claimDraftCleanup({
     sql: boundedSql, draft, orders, reason: 'paid_draft', deleteDraftRow: false,
     snapshotReason: null,
   })
-  if (claimed) {
+  if (!claimed) {
+    logPaidDraftCleanup(logger, { status: 'skipped', reason: 'claim_unavailable', claimed: false })
+    return false
+  }
+  try {
     await cleanupDueObjects({
-      sql: boundedSql, storage, summary, signal, sessionCache: new Map(), logger, draftId: order.draft_id,
+      sql: boundedSql, storage, stripe: stripeClient, expectedLivemode,
+      summary, signal, sessionCache: new Map(), logger, draftId: order.draft_id,
     })
-    await finishDraftCleanup({
+    const result = await finishDraftCleanup({
       sql: boundedSql, draftId: order.draft_id,
       operationId: claimed.operationId, deleteDraftRow: false,
     })
+    const failed = Object.values(summary.failures).some(Boolean)
+    const reasons = Object.keys(summary.skippedReasons)
+    logPaidDraftCleanup(logger, {
+      status: result.draftCleanupCompleted ? 'completed' : failed ? 'failed' : 'deferred',
+      claimed: true, completed: result.draftCleanupCompleted,
+      claimedDraftFiles: claimed.draftKeyCount, deletedDraftFiles: summary.deleted.draftFiles,
+      ...(reasons.length ? { reasons } : {}),
+      ...(failed ? { failures: summary.failures } : {}),
+      ...(failed && !result.draftCleanupCompleted ? { retry: 'pending' } : {}),
+    })
+  } catch {
+    logPaidDraftCleanup(logger, { status: 'failed', reason: 'processing_exception', claimed: true,
+      completed: false, claimedDraftFiles: claimed.draftKeyCount, deletedDraftFiles: summary.deleted.draftFiles })
   }
-  return Boolean(claimed)
+  return true
 }

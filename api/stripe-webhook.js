@@ -6,7 +6,7 @@ import { constructWebhookEvent, getWebhookSecret, getStripe } from './_lib/strip
 import { HANDLED_EVENT_TYPES, processStripeEvent, findPaidSocialAudioReplay } from './_lib/stripe-events.js'
 import { issueSocialAudioLicense } from './_lib/social-audio-license-store.js'
 import { enqueuePaidSocialAudioDraftCleanup } from './_lib/social-audio-cleanup.js'
-import { getObject } from './_lib/storage.js'
+import { deleteObject, getObject } from './_lib/storage.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -19,8 +19,9 @@ export function createStripeWebhookHandler({
   getStripeClient = getStripe,
   issueLicense = issueSocialAudioLicense,
   cleanupPaidDraft = enqueuePaidSocialAudioDraftCleanup,
-  storage = { getObject },
+  storage = { getObject, deleteObject },
   env = process.env,
+  logger = console,
 } = {}) {
   return async function stripeWebhook(req, res) {
     if (req.method !== 'POST') {
@@ -85,11 +86,12 @@ export function createStripeWebhookHandler({
         } catch {
           console.error('social audio license: initial_issue_failed')
         }
-        if (env.SOCIAL_AUDIO_CLEANUP_ENABLED === 'true') {
+        try {
+          await cleanupPaidDraft({ sql, storage, orderId: licenseOrderId, stripe: getStripeClient, env, logger })
+        } catch {
           try {
-            await cleanupPaidDraft({ sql, storage, orderId: licenseOrderId, stripe: getStripeClient, env })
+            logger.error(JSON.stringify({ event: 'social_audio_paid_draft_cleanup', status: 'failed', reason: 'exception' }))
           } catch {
-            console.error('social audio draft cleanup: payment_cleanup_failed')
           }
         }
       }

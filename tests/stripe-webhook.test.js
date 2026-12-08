@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, it } from 'node:test'
 import Stripe from 'stripe'
 import { createStripeWebhookHandler } from '../api/stripe-webhook.js'
-import { buildRequest, buildResponse, createFakeDb } from './helpers/fakes.js'
+import { buildRequest, buildResponse, createFakeDb, createFakeStorage } from './helpers/fakes.js'
 
 const SECRET = 'whsec_test_dummy_secret'
 const SESSION_ID = 'cs_test_123'
@@ -56,6 +57,261 @@ function signedRequest(payload, { signature, method = 'POST', secret = SECRET } 
 
   return buildRequest(body, { method, headers })
 }
+
+function paidCleanupHarness({ siblingStatus, stripeStates = ['terminal'], readActive = false,
+  failFinalization = false, failLookup = false, liveMode = true } = {}) {
+  const db = createFakeDb()
+  const storage = createFakeStorage()
+  const getObject = storage.getObject.bind(storage)
+  storage.getObject = async key => {
+    const object = await getObject(key)
+    return object && { ...object, size: object.body.length }
+  }
+  const currentKey = `drafts/${DRAFT_ID}/content-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`
+  const previousKey = `drafts/${DRAFT_ID}/content-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb`
+  const snapshotKey = `orders/${ORDER_ID}/snapshot`
+  const licenseKey = `social-audio/licenses/${ORDER_ID}/license.pdf`
+  const snapshot = Buffer.from('{"loop":"test"}')
+  const license = Buffer.from('%PDF-1.7 test license')
+  storage.objects.set(currentKey, { body: Buffer.from('current'), contentType: 'application/json' })
+  storage.objects.set(previousKey, { body: Buffer.from('previous'), contentType: 'application/json' })
+  storage.objects.set(snapshotKey, { body: snapshot, contentType: 'application/json' })
+  storage.objects.set(licenseKey, { body: license, contentType: 'application/pdf' })
+  db.drafts.push({ id: DRAFT_ID, builder_id: 'social', status: 'draft', storage_key: currentKey })
+  db.orders.push(pendingOrder({ package_code: 'social-audio', amount_cents: 990,
+    snapshot_sha256: createHash('sha256').update(snapshot).digest('hex'),
+    snapshot_size: snapshot.length, snapshot_content_type: 'application/json' }))
+  if (siblingStatus) db.orders.push(pendingOrder({ id: '44444444-4444-4444-8444-444444444444',
+    package_code: 'social-audio', status: siblingStatus, stripe_checkout_session_id: 'cs_sibling', created_at: new Date() }))
+  const state = { previous_storage_key: previousKey, cleanup_operation_id: null, cleanup_completed_at: null }
+  const queue = new Map()
+  const logs = []
+  const logger = { info: message => logs.push(JSON.parse(message)), error: message => logs.push(JSON.parse(message)) }
+  let now = Date.now()
+  let stripeCalls = 0
+  let licenseCalls = 0
+  const stripe = { checkout: { sessions: { retrieve: async id => {
+    const result = stripeStates[Math.min(stripeCalls, stripeStates.length - 1)]
+    stripeCalls += 1
+    return { id, livemode: liveMode, status: result === 'terminal' ? 'expired' : 'complete', payment_status: 'unpaid' }
+  } } } }
+  const originalQuery = db.query
+  db.query = async (statement, parameters = [], options) => {
+    if (statement.includes('SELECT o.id, o.draft_id') && statement.includes('WHERE o.id = $1')) {
+      if (failLookup) throw new Error('private database details')
+      const order = db.orders.find(item => item.id === parameters[0])
+      return order ? [{ ...order, ...state, builder_slug: 'social-audio' }] : []
+    }
+    if (statement.includes('FROM orders WHERE draft_id = $1 ORDER BY id LIMIT 51')) {
+      return db.orders.filter(order => order.draft_id === parameters[0]).map(order => ({ ...order }))
+    }
+    if (statement.includes('SELECT d.id, d.status, d.storage_key')) {
+      return [{ ...db.drafts[0], ...state, builder_slug: 'social-audio' }]
+    }
+    if (statement.includes('INSERT INTO social_audio_draft_storage')) return []
+    if (statement.includes('WITH candidate AS MATERIALIZED') && statement.includes('queued AS')) {
+      if (state.cleanup_completed_at || (state.cleanup_operation_id && state.cleanup_until > now)) return []
+      state.cleanup_operation_id = parameters[1]
+      state.cleanup_started_at = state.cleanup_started_at ?? new Date(now)
+      state.cleanup_until = now + 120000
+      for (const key of [currentKey, previousKey]) {
+        const existing = queue.get(key)
+        if (existing?.deleted_at) continue
+        queue.set(key, { ...existing, object_key: key, draft_id: DRAFT_ID, category: 'draft',
+          reason: 'paid_draft', cleanup_operation_id: parameters[1], attempt_count: existing?.attempt_count ?? 0,
+          next_attempt_at: existing?.next_attempt_at ?? now })
+      }
+      return [{ id: DRAFT_ID, storage_key: currentKey, previous_storage_key: previousKey }]
+    }
+    if (statement.includes('FOR UPDATE')) return []
+    if (statement.includes('q.draft_id = $1 AND q.deleted_at IS NULL') && statement.includes('ORDER BY q.next_attempt_at')) {
+      return [...queue.values()].filter(item => !item.deleted_at && item.next_attempt_at <= now).map(item => ({ ...item }))
+    }
+    if (statement.includes('WHERE q.object_key = $1 AND q.deleted_at IS NULL')) {
+      const item = queue.get(parameters[0])
+      return item && !item.deleted_at ? [{ ...item, builder_slug: 'social-audio', storage_key: currentKey,
+        previous_storage_key: previousKey, active_cleanup_operation_id: state.cleanup_operation_id,
+        cleanup_started_at: state.cleanup_started_at, pending_active: false, draft_read_active: readActive }] : []
+    }
+    if (statement.includes('SET deletion_started_at = COALESCE')) {
+      const item = queue.get(parameters[0])
+      item.deletion_started_at = new Date(now)
+      item.attempt_count += 1
+      return [{ object_key: item.object_key }]
+    }
+    if (statement.includes('SET next_attempt_at = clock_timestamp() + make_interval')) {
+      const item = queue.get(parameters[0])
+      item.next_attempt_at = now + parameters[1] * 1000
+      item.last_error_code = parameters[2]
+      return [{ object_key: item.object_key, attempt_count: item.attempt_count }]
+    }
+    if (statement.includes('SET deleted_at = clock_timestamp()')) {
+      const item = queue.get(parameters[0])
+      item.deleted_at = new Date(now)
+      return [{ object_key: item.object_key }]
+    }
+    if (statement.includes('SET\n    cleanup_completed_at = clock_timestamp()')) {
+      if (failFinalization) throw new Error('private database details')
+      if (state.cleanup_operation_id !== parameters[1] || [...queue.values()].some(item => !item.deleted_at)) return []
+      state.cleanup_completed_at = new Date(now)
+      state.cleanup_operation_id = null
+      return [{ draft_id: DRAFT_ID }]
+    }
+    return originalQuery(statement, parameters, options)
+  }
+  db.transaction = async callback => Promise.all(callback({ query: db.query }))
+  const handler = createStripeWebhookHandler({
+    getSecret: () => SECRET, getDb: () => db, getStripeClient: () => stripe, storage, logger,
+    env: { SOCIAL_AUDIO_CLEANUP_ENABLED: 'false', STRIPE_SECRET_KEY: liveMode ? 'sk_live_placeholder' : 'sk_test_placeholder' },
+    issueLicense: async () => { licenseCalls += 1; return { status: 'ready' } },
+  })
+  const send = async (event = buildEvent({ session: { amount_total: 990 } })) => {
+    const response = buildResponse()
+    await handler(signedRequest(event), response)
+    return response
+  }
+  return { db, storage, state, queue, logs, currentKey, previousKey, snapshotKey, licenseKey, snapshot, license,
+    send, advance: milliseconds => { now += milliseconds },
+    stripeCalls: () => stripeCalls, licenseCalls: () => licenseCalls }
+}
+
+describe('immediate Social Audio cleanup integration', () => {
+  it('cleans both drafts with the cron disabled, preserves purchased objects, and handles replays', async () => {
+    const harness = paidCleanupHarness()
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.db.orders[0].status, 'paid')
+    assert.equal(harness.db.drafts[0].status, 'locked')
+    assert.equal(harness.licenseCalls(), 1)
+    assert.equal(harness.storage.objects.has(harness.currentKey), false)
+    assert.equal(harness.storage.objects.has(harness.previousKey), false)
+    assert.deepEqual(harness.storage.objects.get(harness.snapshotKey).body, harness.snapshot)
+    assert.deepEqual(harness.storage.objects.get(harness.licenseKey).body, harness.license)
+    assert.equal(harness.storage.deleteCalls, 2)
+    assert.ok([...harness.queue.values()].every(item => item.deleted_at))
+    assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'completed',
+      claimed: true, completed: true, claimedDraftFiles: 2, deletedDraftFiles: 2 })
+    const paidAt = harness.db.orders[0].paid_at
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.db.orders[0].paid_at, paidAt)
+    assert.equal(harness.licenseCalls(), 2)
+    assert.equal(harness.storage.deleteCalls, 2)
+    assert.deepEqual(harness.logs[1], { event: 'social_audio_paid_draft_cleanup', status: 'skipped',
+      reason: 'claim_unavailable', claimed: false })
+  })
+
+  for (const liveMode of [true, false]) {
+    it(`passes Stripe and ${liveMode ? 'live' : 'test'} mode to the second safety check`, async () => {
+      const harness = paidCleanupHarness({ siblingStatus: 'failed', liveMode })
+      assert.equal((await harness.send()).statusCode, 200)
+      assert.equal(harness.stripeCalls(), 2)
+      assert.equal(harness.storage.deleteCalls, 2)
+      assert.equal(harness.logs[0].status, 'completed')
+    })
+  }
+
+  for (const siblingStatus of ['pending', 'failed']) {
+    it(`does not claim cleanup for an unresolved ${siblingStatus} sibling order`, async () => {
+      const harness = paidCleanupHarness({ siblingStatus, stripeStates: ['open'] })
+      assert.equal((await harness.send()).statusCode, 200)
+      assert.equal(harness.db.orders[0].status, 'paid')
+      assert.equal(harness.licenseCalls(), 1)
+      assert.equal(harness.queue.size, 0)
+      assert.equal(harness.storage.deleteCalls, 0)
+      assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'skipped',
+        reason: 'payment_unknown', claimed: false })
+    })
+  }
+
+  it('rechecks sibling payment state after the claim before deleting', async () => {
+    const harness = paidCleanupHarness({ siblingStatus: 'failed', stripeStates: ['terminal', 'open'] })
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.stripeCalls(), 2)
+    assert.equal(harness.storage.deleteCalls, 0)
+    assert.equal(harness.queue.size, 2)
+    assert.ok([...harness.queue.values()].every(item => item.last_error_code === 'payment_state_unknown'))
+    assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'deferred',
+      claimed: true, completed: false, claimedDraftFiles: 2, deletedDraftFiles: 0,
+      reasons: ['payment_state_no_longer_terminal'] })
+  })
+
+  it('preserves both drafts if the paid snapshot fails integrity verification', async () => {
+    const harness = paidCleanupHarness()
+    harness.storage.objects.get(harness.snapshotKey).body = Buffer.from('tampered')
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.storage.deleteCalls, 0)
+    assert.equal(harness.queue.size, 0)
+    assert.equal(harness.logs[0].reason, 'snapshot_invalid')
+  })
+
+  it('keeps failed deletions queued and retries them after the lease and backoff', async () => {
+    const harness = paidCleanupHarness()
+    harness.storage.failDelete = true
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.db.orders[0].status, 'paid')
+    assert.equal(harness.licenseCalls(), 1)
+    assert.ok([...harness.queue.values()].every(item => !item.deleted_at && item.last_error_code === 'delete_failed'))
+    assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'failed',
+      claimed: true, completed: false, claimedDraftFiles: 2, deletedDraftFiles: 0,
+      failures: { stripe: 0, r2: 2, database: 0 }, retry: 'pending' })
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.storage.deleteCalls, 2)
+    harness.storage.failDelete = false
+    harness.advance(120001)
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.storage.deleteCalls, 4)
+    assert.ok([...harness.queue.values()].every(item => item.deleted_at))
+    assert.equal(harness.logs.at(-1).status, 'completed')
+    assert.deepEqual(harness.storage.objects.get(harness.snapshotKey).body, harness.snapshot)
+    assert.deepEqual(harness.storage.objects.get(harness.licenseKey).body, harness.license)
+  })
+
+  it('reports partial deletion without claiming full completion', async () => {
+    const harness = paidCleanupHarness()
+    const remove = harness.storage.deleteObject
+    harness.storage.deleteObject = async (key, options) => {
+      if (key === harness.previousKey) throw new Error('private storage error')
+      return remove(key, options)
+    }
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.storage.objects.has(harness.currentKey), false)
+    assert.equal(harness.storage.objects.has(harness.previousKey), true)
+    assert.equal(harness.queue.get(harness.previousKey).last_error_code, 'delete_failed')
+    assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'failed',
+      claimed: true, completed: false, claimedDraftFiles: 2, deletedDraftFiles: 1,
+      failures: { stripe: 0, r2: 1, database: 0 }, retry: 'pending' })
+  })
+
+  it('reports an active read after the claim as deferred rather than completed', async () => {
+    const harness = paidCleanupHarness({ readActive: true })
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.storage.deleteCalls, 0)
+    assert.ok([...harness.queue.values()].every(item => item.last_error_code === 'read_active'))
+    assert.equal(harness.logs[0].status, 'deferred')
+    assert.equal(harness.logs[0].claimed, true)
+    assert.equal(harness.logs[0].completed, false)
+    assert.doesNotMatch(JSON.stringify(harness.logs), /11111111|33333333|cs_sibling|sk_live|kunde@example/)
+  })
+
+  it('reports exceptions after a claim without exposing details or changing the payment', async () => {
+    const harness = paidCleanupHarness({ failFinalization: true })
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.db.orders[0].status, 'paid')
+    assert.equal(harness.licenseCalls(), 1)
+    assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'failed',
+      reason: 'processing_exception', claimed: true, completed: false, claimedDraftFiles: 2, deletedDraftFiles: 2 })
+    assert.doesNotMatch(JSON.stringify(harness.logs), /private database details/)
+  })
+
+  it('reports exceptions before a claim without exposing details or changing the payment', async () => {
+    const harness = paidCleanupHarness({ failLookup: true })
+    assert.equal((await harness.send()).statusCode, 200)
+    assert.equal(harness.db.orders[0].status, 'paid')
+    assert.equal(harness.licenseCalls(), 1)
+    assert.equal(harness.queue.size, 0)
+    assert.deepEqual(harness.logs[0], { event: 'social_audio_paid_draft_cleanup', status: 'failed', reason: 'exception' })
+    assert.doesNotMatch(JSON.stringify(harness.logs), /private database details/)
+  })
+})
 
 describe('POST /api/stripe-webhook', () => {
   let db
@@ -181,6 +437,28 @@ describe('POST /api/stripe-webhook', () => {
       const response = await send(buildEvent({ session: { amount_total: 990 } }))
       assert.equal(response.statusCode, 200)
       assert.equal(db.orders[0].status, 'paid')
+    })
+
+    it('runs immediate cleanup on payment and replay even when the cron is disabled', async () => {
+      db.orders[0].package_code = 'social-audio'
+      db.orders[0].amount_cents = 990
+      let cleanupCalls = 0
+      handler = createStripeWebhookHandler({
+        getSecret: () => SECRET, getDb: () => db, getStripeClient: () => ({}),
+        env: { SOCIAL_AUDIO_CLEANUP_ENABLED: 'false' },
+        issueLicense: async () => ({ status: 'ready' }),
+        cleanupPaidDraft: async ({ storage, orderId }) => {
+          assert.equal(orderId, ORDER_ID)
+          assert.equal(typeof storage.getObject, 'function')
+          assert.equal(typeof storage.deleteObject, 'function')
+          cleanupCalls += 1
+        },
+      })
+      const event = buildEvent({ session: { amount_total: 990 } })
+      assert.equal((await send(event)).statusCode, 200)
+      assert.equal((await send(event)).statusCode, 200)
+      assert.equal(db.orders[0].status, 'paid')
+      assert.equal(cleanupCalls, 2)
     })
 
     it('marks the order paid for checkout.session.async_payment_succeeded', async () => {
