@@ -58,6 +58,36 @@ function logDatabaseFailure(logger, step, error, { kind, possibleConcurrency = f
   }
 }
 
+function logStripeFailure(logger, { summary, expectedLivemode, kind, error }) {
+  try {
+    const statusCode = Number.isInteger(error?.statusCode) && error.statusCode >= 100 && error.statusCode <= 599
+      ? error.statusCode : null
+    const requestId = typeof error?.requestId === 'string' && /^req_[A-Za-z0-9]{1,128}$/.test(error.requestId)
+      ? error.requestId : null
+    const codes = [error?.code, error?.detail?.code]
+    const names = [error?.name, error?.detail?.name]
+    const type = error?.type
+    const errorClass = kind
+      ?? (codes.some(code => ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) || names.includes('TimeoutError') ? 'timeout'
+        : names.includes('AbortError') || codes.includes('ABORT_ERR') ? 'aborted'
+          : type === 'StripeAuthenticationError' || statusCode === 401 ? 'authentication_error'
+            : type === 'StripePermissionError' || statusCode === 403 ? 'permission_error'
+              : statusCode === 404 || codes.includes('resource_missing') ? 'resource_not_found'
+                : type === 'StripeRateLimitError' || statusCode === 429 ? 'rate_limit'
+                  : type === 'StripeConnectionError' || codes.some(code => ['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)) ? 'network_error'
+                    : ['StripeAPIError', 'StripeInvalidRequestError'].includes(type) ? 'stripe_api_error' : 'unknown_error')
+    logger.error(JSON.stringify({
+      event: 'social_audio_cleanup_stripe_failure',
+      ...(typeof summary?.dryRun === 'boolean' && { dryRun: summary.dryRun }),
+      expectedLivemode: typeof expectedLivemode === 'boolean' ? expectedLivemode : null,
+      errorClass,
+      ...(statusCode !== null && { statusCode }),
+      ...(requestId && { requestId }),
+    }))
+  } catch {
+  }
+}
+
 const SELECT_JOB_SQL = `SELECT draft_cursor, order_cursor, draft_retention_cursor, order_retention_cursor
   FROM social_audio_cleanup_jobs WHERE job_id = true`
 const CLAIM_JOB_SQL = `UPDATE social_audio_cleanup_jobs
@@ -470,7 +500,7 @@ export function classifyStripeSession(session, expectedId, expectedLivemode) {
   return 'unresolved'
 }
 
-async function stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache) {
+async function stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache, logger) {
   if (!order.stripe_checkout_session_id) {
     return 'unknown'
   }
@@ -478,6 +508,10 @@ async function stripeSessionStatus(stripe, order, expectedLivemode, summary, sig
   if (cached) return cached
   if (!stripe || typeof expectedLivemode !== 'boolean') {
     summary.failures.stripe += 1
+    if (!stripe) logStripeFailure(logger, { summary, expectedLivemode, kind: 'missing_stripe_client' })
+    if (typeof expectedLivemode !== 'boolean') {
+      logStripeFailure(logger, { summary, expectedLivemode, kind: 'unknown_key_mode' })
+    }
     sessionCache?.set(order.stripe_checkout_session_id, 'unknown')
     return 'unknown'
   }
@@ -494,10 +528,19 @@ async function stripeSessionStatus(stripe, order, expectedLivemode, summary, sig
       maxNetworkRetries: 0,
     })
     const state = classifyStripeSession(session, order.stripe_checkout_session_id, expectedLivemode)
+    if (state === 'unknown') {
+      try {
+        if (typeof session?.livemode === 'boolean' && session.livemode !== expectedLivemode) {
+          logStripeFailure(logger, { summary, expectedLivemode, kind: 'livemode_mismatch' })
+        }
+      } catch {
+      }
+    }
     sessionCache?.set(order.stripe_checkout_session_id, state)
     return state
-  } catch {
+  } catch (error) {
     summary.failures.stripe += 1
+    logStripeFailure(logger, { summary, expectedLivemode, error })
     sessionCache?.set(order.stripe_checkout_session_id, 'unknown')
     return 'unknown'
   }
@@ -567,7 +610,7 @@ async function getOrdersForDraft(sql, draftId) {
   }
 }
 
-async function validateDraftOrderHistory({ sql, orders, storage, stripe, expectedLivemode, summary, signal, sessionCache }) {
+async function validateDraftOrderHistory({ sql, orders, storage, stripe, expectedLivemode, summary, signal, sessionCache, logger }) {
   let isPaid = false
   for (const order of orders) {
     if (['paid', 'refunded'].includes(order.status) && order.paid_at) {
@@ -583,7 +626,7 @@ async function validateDraftOrderHistory({ sql, orders, storage, stripe, expecte
     }
 
     if (!['pending', 'failed'].includes(order.status)) return { state: 'payment_unknown' }
-    const state = await stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache)
+    const state = await stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache, logger)
     if (state === 'budget_exhausted') return { state }
     if (state !== 'terminal_unpaid') return { state: 'payment_unknown' }
   }
@@ -697,7 +740,7 @@ async function finalizeCompletedDraftPurges(sql, summary) {
   }
 }
 
-async function scheduleDraftRetention({ sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache }) {
+async function scheduleDraftRetention({ sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache, logger }) {
   const orders = await getOrdersForDraft(sql, draft.id)
   summary.checked.orders += orders.length
   if (orders.length > 50) {
@@ -711,7 +754,7 @@ async function scheduleDraftRetention({ sql, storage, stripe, expectedLivemode, 
     return
   }
   const validation = await validateDraftOrderHistory({
-    sql, orders, storage, stripe, expectedLivemode, summary, signal, sessionCache,
+    sql, orders, storage, stripe, expectedLivemode, summary, signal, sessionCache, logger,
   })
   if (validation.state === 'budget_exhausted') return validation.state
   if (validation.state === 'snapshot_invalid') {
@@ -764,7 +807,7 @@ async function scheduleDraftRetention({ sql, storage, stripe, expectedLivemode, 
   if (!isPaid && orders.length === 0) summary.scheduled.expiredDraftRecords += 1
 }
 
-async function inspectDraftForRetention({ sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache }) {
+async function inspectDraftForRetention({ sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache, logger }) {
   summary.checked.drafts += 1
   if (draft.builder_slug !== 'social-audio' || !draft.inactive_24h) {
     skipped(summary, 'active', 'draft_not_inactive_or_owner_unclear')
@@ -782,7 +825,7 @@ async function inspectDraftForRetention({ sql, storage, stripe, expectedLivemode
     if (!dryRun) await markDeferred(sql, draft.id)
     return
   }
-  return scheduleDraftRetention({ sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache })
+  return scheduleDraftRetention({ sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache, logger })
 }
 
 async function scanDraftObjects({ sql, storage, prefix, cursor, dryRun, summary, signal, logger }) {
@@ -926,7 +969,7 @@ async function scanOrderObjects({ sql, storage, stripe, expectedLivemode, prefix
       }
       continue
     }
-    const state = await stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache)
+    const state = await stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache, logger)
     if (state !== 'terminal_unpaid') {
       skipped(summary, 'paymentUnknown', state === 'unknown'
         ? 'stripe_session_unavailable_or_mode_mismatch' : 'payment_not_terminal')
@@ -1013,7 +1056,7 @@ async function cleanupDueObjects({ sql, storage, stripe, expectedLivemode, summa
       if (item.reason === 'paid_draft') {
         const orders = await getOrdersForDraft(sql, item.draft_id)
         const validation = await validateDraftOrderHistory({
-          sql, orders, storage, stripe, expectedLivemode, summary, signal, sessionCache,
+          sql, orders, storage, stripe, expectedLivemode, summary, signal, sessionCache, logger,
         })
         if (validation.state !== 'safe' || !validation.isPaid) {
           const integrityFailure = validation.state === 'snapshot_invalid'
@@ -1033,7 +1076,7 @@ async function cleanupDueObjects({ sql, storage, stripe, expectedLivemode, summa
           }
           if (!['pending', 'failed', 'refunded'].includes(order.status)
             || (order.status !== 'refunded'
-              && await stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache) !== 'terminal_unpaid')) {
+              && await stripeSessionStatus(stripe, order, expectedLivemode, summary, signal, sessionCache, logger) !== 'terminal_unpaid')) {
             terminal = false
             break
           }
@@ -1079,7 +1122,7 @@ async function cleanupDueObjects({ sql, storage, stripe, expectedLivemode, summa
           if (!dryRun) await sql.query(DEFER_OBJECT_SQL, [item.object_key, UNKNOWN_CHECK_DELAY_MS / 1000, 'order_may_be_reused'])
           continue
         }
-        const state = await stripeSessionStatus(stripe, item, expectedLivemode, summary, signal, sessionCache)
+        const state = await stripeSessionStatus(stripe, item, expectedLivemode, summary, signal, sessionCache, logger)
         if (state === 'budget_exhausted') break
         if (state !== 'terminal_unpaid') {
           skipItem('paymentUnknown', state === 'unknown'
@@ -1195,7 +1238,7 @@ async function processDraftRetention({ sql, storage, stripe, expectedLivemode, s
     if (signal.aborted) break
     try {
       const result = await inspectDraftForRetention({
-        sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache,
+        sql, storage, stripe, expectedLivemode, draft, summary, dryRun, signal, sessionCache, logger,
       })
       if (result === 'budget_exhausted') {
         lastProcessed = draft.id
@@ -1511,7 +1554,7 @@ export async function enqueuePaidSocialAudioDraftCleanup({ sql, storage, orderId
   const sessionCache = new Map()
   const validation = await validateDraftOrderHistory({
     sql: boundedSql, orders, storage, stripe: stripeClient,
-    expectedLivemode, summary, signal, sessionCache,
+    expectedLivemode, summary, signal, sessionCache, logger,
   })
   if (validation.state !== 'safe' || !validation.isPaid) {
     logPaidDraftCleanup(logger, { status: 'skipped',

@@ -510,6 +510,225 @@ test('a failed order without a stored session ID remains unresolved', async () =
   assert.equal(summary.scheduled.paidDraftFiles, 0)
 })
 
+test('Stripe failures produce normalized diagnostics without exposing error details', async () => {
+  const cases = [
+    [{ type: 'StripeAuthenticationError', statusCode: 401 }, 'authentication_error'],
+    [{ type: 'StripePermissionError', statusCode: 403 }, 'permission_error'],
+    [{ type: 'StripeInvalidRequestError', statusCode: 404 }, 'resource_not_found'],
+    [{ type: 'StripeInvalidRequestError', code: 'resource_missing' }, 'resource_not_found'],
+    [{ type: 'StripeRateLimitError', statusCode: 429 }, 'rate_limit'],
+    [{ type: 'StripeConnectionError' }, 'network_error'],
+    [{ type: 'StripeConnectionError', detail: { code: 'ETIMEDOUT' } }, 'timeout'],
+    [{ type: 'StripeConnectionError', code: 'connection_error', detail: { code: 'ETIMEDOUT' } }, 'timeout'],
+    [{ name: 'TimeoutError' }, 'timeout'],
+    [{ name: 'AbortError' }, 'aborted'],
+    [{ type: 'StripeAPIError', statusCode: 503 }, 'stripe_api_error'],
+    [{ type: 'StripeInvalidRequestError', statusCode: 400 }, 'stripe_api_error'],
+    [{ type: 'unrecognized', statusCode: 418 }, 'unknown_error'],
+  ]
+  for (const [properties, errorClass] of cases) {
+    const logs = []
+    const harness = runnerHarness({
+      retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+      ordersByDraft: [{ id: 'order-private', status: 'pending', package_code: 'social-audio',
+        stripe_checkout_session_id: 'cs_test_private' }],
+    })
+    const error = Object.assign(new Error('sk_test_private customer@example.com draft-token'), properties, {
+      requestId: 'req_Valid123', stack: 'private stack', raw: { customer: 'private customer' },
+    })
+    const stripe = { checkout: { sessions: { retrieve: async () => { throw error } } } }
+    const summary = await runSocialAudioCleanup({
+      sql: harness.sql, storage: harness.storage, stripe, dryRun: true,
+      env: { STRIPE_SECRET_KEY: 'sk_test_private' }, logger: { error: message => logs.push(JSON.parse(message)) },
+    })
+
+    assert.deepEqual(logs, [{ event: 'social_audio_cleanup_stripe_failure', dryRun: true,
+      expectedLivemode: false, errorClass, ...(properties.statusCode && { statusCode: properties.statusCode }),
+      requestId: 'req_Valid123' }])
+    assert.equal(summary.failures.stripe, 1)
+    assert.equal(summary.stripeLookups, 1)
+    assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+    assert.equal(harness.storage.deleteCalls, 0)
+    for (const secret of ['sk_test_private', 'customer@example.com', 'draft-token', 'cs_test_private',
+      'order-private', 'private stack', 'private customer']) {
+      assert.equal(JSON.stringify(logs).includes(secret), false)
+    }
+  }
+})
+
+test('Stripe diagnostics reject malformed request metadata and tolerate throwing loggers', async () => {
+  for (const loggerThrows of [false, true]) {
+    const logs = []
+    const harness = runnerHarness({
+      retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+      ordersByDraft: [{ id: 'order-private', status: 'failed', package_code: 'social-audio',
+        stripe_checkout_session_id: 'cs_private' }],
+    })
+    const stripe = { checkout: { sessions: { retrieve: async () => {
+      throw Object.assign(new Error('private'), { type: 'StripeAPIError', statusCode: '503',
+        requestId: 'req_secret\ncustomer@example.com' })
+    } } } }
+    const summary = await runSocialAudioCleanup({
+      sql: harness.sql, storage: harness.storage, stripe, dryRun: true,
+      env: { STRIPE_SECRET_KEY: 'sk_live_private' },
+      logger: { error: message => { if (loggerThrows) throw new Error('logger failed'); logs.push(JSON.parse(message)) } },
+    })
+    assert.equal(summary.failures.stripe, 1)
+    assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+    assert.equal(harness.storage.deleteCalls, 0)
+    assert.deepEqual(logs, loggerThrows ? [] : [{ event: 'social_audio_cleanup_stripe_failure',
+      dryRun: true, expectedLivemode: true, errorClass: 'stripe_api_error' }])
+  }
+})
+
+test('missing Stripe configuration is diagnosed without a lookup', async () => {
+  for (const [stripe, env, errorClasses, expectedLivemode] of [
+    [null, { STRIPE_SECRET_KEY: 'sk_live_private' }, ['missing_stripe_client'], true],
+    [{}, { STRIPE_SECRET_KEY: 'unrecognized' }, ['unknown_key_mode'], null],
+    [null, {}, ['missing_stripe_client', 'unknown_key_mode'], null],
+  ]) {
+    const logs = []
+    const harness = runnerHarness({
+      retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+      ordersByDraft: [{ status: 'pending', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+    })
+    const summary = await runSocialAudioCleanup({
+      sql: harness.sql, storage: harness.storage, stripe, env, dryRun: true,
+      logger: { error: message => logs.push(JSON.parse(message)) },
+    })
+    assert.equal(summary.stripeLookups, 0)
+    assert.equal(summary.failures.stripe, 1)
+    assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+    assert.deepEqual(logs, errorClasses.map(errorClass => ({ event: 'social_audio_cleanup_stripe_failure',
+      dryRun: true, expectedLivemode, errorClass })))
+  }
+})
+
+test('a successful Stripe livemode mismatch is logged without increasing the failure counter', async () => {
+  const logs = []
+  const harness = runnerHarness({
+    retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+    ordersByDraft: [{ status: 'pending', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+  })
+  const stripe = { checkout: { sessions: { retrieve: async id => ({
+    id, livemode: false, status: 'expired', payment_status: 'unpaid',
+  }) } } }
+  const summary = await runSocialAudioCleanup({
+    sql: harness.sql, storage: harness.storage, stripe, dryRun: true,
+    env: { STRIPE_SECRET_KEY: 'sk_live_private' }, logger: { error: message => logs.push(JSON.parse(message)) },
+  })
+  assert.equal(summary.stripeLookups, 1)
+  assert.equal(summary.failures.stripe, 0)
+  assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+  assert.equal(harness.storage.deleteCalls, 0)
+  assert.deepEqual(logs, [{ event: 'social_audio_cleanup_stripe_failure', dryRun: true,
+    expectedLivemode: true, errorClass: 'livemode_mismatch' }])
+})
+
+test('a livemode mismatch is diagnosed even when the response session ID also differs', async () => {
+  const logs = []
+  const harness = runnerHarness({
+    retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+    ordersByDraft: [{ status: 'failed', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+  })
+  const stripe = { checkout: { sessions: { retrieve: async () => ({ id: 'cs_other', livemode: false }) } } }
+  const summary = await runSocialAudioCleanup({
+    sql: harness.sql, storage: harness.storage, stripe, dryRun: true,
+    env: { STRIPE_SECRET_KEY: 'sk_live_private' }, logger: { error: message => logs.push(JSON.parse(message)) },
+  })
+  assert.equal(summary.failures.stripe, 0)
+  assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+  assert.equal(logs[0].errorClass, 'livemode_mismatch')
+})
+
+test('unreadable Stripe mode metadata cannot turn an unknown session into a lookup failure', async () => {
+  const logs = []
+  const harness = runnerHarness({
+    retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+    ordersByDraft: [{ status: 'failed', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+  })
+  const stripe = { checkout: { sessions: { retrieve: async () => ({
+    id: 'cs_other', get livemode() { throw new Error('private') },
+  }) } } }
+  const summary = await runSocialAudioCleanup({
+    sql: harness.sql, storage: harness.storage, stripe, dryRun: true,
+    env: { STRIPE_SECRET_KEY: 'sk_live_private' }, logger: { error: message => logs.push(JSON.parse(message)) },
+  })
+  assert.equal(summary.stripeLookups, 1)
+  assert.equal(summary.failures.stripe, 0)
+  assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+  assert.deepEqual(logs, [])
+})
+
+test('cached Stripe failure blocks both checks but logs and looks up only once', async () => {
+  const logs = []
+  const harness = runnerHarness({
+    retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+    ordersByDraft: [{ status: 'failed', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+    queuedObject: true,
+    queueItem: { object_key: objectKey, draft_id: draftId, order_id: null, category: 'draft',
+      reason: 'expired_draft', cleanup_operation_id: null, attempt_count: 0 },
+  })
+  const stripe = { checkout: { sessions: { retrieve: async () => { throw new Error('private') } } } }
+  const summary = await runSocialAudioCleanup({
+    sql: harness.sql, storage: harness.storage, stripe, dryRun: true,
+    env: { STRIPE_SECRET_KEY: 'sk_live_private' }, logger: { error: message => logs.push(JSON.parse(message)) },
+  })
+  assert.equal(summary.stripeLookups, 1)
+  assert.equal(summary.failures.stripe, 1)
+  assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 2)
+  assert.equal(logs.length, 1)
+  assert.equal(harness.storage.deleteCalls, 0)
+})
+
+test('a Stripe failure defers the affected draft while unrelated queue work continues', async () => {
+  const logs = []
+  const otherDraftId = '22222222-2222-4222-8222-222222222222'
+  const otherObjectKey = `drafts/${otherDraftId}/content`
+  const harness = runnerHarness({
+    queuedObject: true,
+    queueItem: { object_key: otherObjectKey, draft_id: otherDraftId, order_id: null, category: 'draft',
+      reason: 'orphan', cleanup_operation_id: null, attempt_count: 0 },
+    retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true, storage_key: objectKey }],
+    ordersByDraft: [{ status: 'failed', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+  })
+  const stripe = { checkout: { sessions: { retrieve: async () => { throw new Error('private') } } } }
+  const summary = await runSocialAudioCleanup({
+    sql: harness.sql, storage: harness.storage, stripe, env: { STRIPE_SECRET_KEY: 'sk_live_private' },
+    logger: { error: message => logs.push(JSON.parse(message)) },
+  })
+  assert.equal(summary.failures.stripe, 1)
+  assert.equal(summary.skippedReasons.payment_state_no_longer_terminal, 1)
+  assert.ok(harness.statements.some(statement => statement.includes('SET cleanup_check_after =')))
+  assert.equal(harness.storage.deleteCalls, 1)
+  assert.equal(logs[0].dryRun, false)
+})
+
+test('Stripe failures leave affected queued drafts and snapshots undeleted and deferred', async () => {
+  const orderId = '33333333-3333-4333-8333-333333333333'
+  for (const reason of ['paid_draft', 'expired_draft', 'orphan']) {
+    const snapshot = reason === 'orphan'
+    const queuedKey = snapshot ? `orders/${orderId}/snapshot` : objectKey
+    const harness = runnerHarness({
+      queuedObject: true,
+      queueItem: { object_key: queuedKey, draft_id: draftId, order_id: snapshot ? orderId : null,
+        category: snapshot ? 'snapshot' : 'draft', reason, cleanup_operation_id: null, attempt_count: 0 },
+      stateItem: snapshot ? { builder_slug: 'social-audio', package_code: 'social-audio',
+        order_status: 'failed', stripe_checkout_session_id: 'cs_private', snapshot_key: null } : null,
+      ordersByDraft: [{ status: 'failed', package_code: 'social-audio', stripe_checkout_session_id: 'cs_private' }],
+    })
+    const stripe = { checkout: { sessions: { retrieve: async () => { throw new Error('private') } } } }
+    const summary = await runSocialAudioCleanup({
+      sql: harness.sql, storage: harness.storage, stripe, env: { STRIPE_SECRET_KEY: 'sk_live_private' },
+      logger: { error() {} },
+    })
+    assert.equal(summary.failures.stripe, 1)
+    assert.equal(summary.skipped.paymentUnknown, 1)
+    assert.equal(harness.storage.deleteCalls, 0)
+    assert.ok(harness.statements.some(statement => statement.includes('SET next_attempt_at = clock_timestamp()')))
+  }
+})
+
 test('Stripe lookups are deduplicated within a run and terminal failures do not consume the budget twice', async () => {
   const harness = runnerHarness({
     retentionRows: [{ id: draftId, builder_slug: 'social-audio', inactive_24h: true,
